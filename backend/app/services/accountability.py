@@ -15,12 +15,12 @@ from sqlalchemy.orm import Session
 from ai.risk.risk_engine import calculate_risk_matrix
 
 from ..models.civic_action import CivicAction
-from ..models.incident import CivicIncident
+from ..models.incident import TERMINAL_INCIDENT_STATUSES, CivicIncident
 from .clock import utcnow
 
 DUE_SOON_HOURS = 6.0
 
-FINAL_STATES = {"resolved", "closed"}
+FINAL_STATES = frozenset(TERMINAL_INCIDENT_STATUSES)
 
 
 def _as_naive_utc(value: datetime | None) -> datetime | None:

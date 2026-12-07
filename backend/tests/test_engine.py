@@ -3,13 +3,20 @@
 from __future__ import annotations
 
 import unittest
+from unittest.mock import patch
 
 from ai.classification.classifier import classify_civic_hazard
 from ai.duplicate_detection.matcher import evaluate_duplicate_candidate, haversine_meters
 from ai.fake_detection.trust_engine import detect_ai_provenance, run_trust_verification_pipeline
 from ai.risk.risk_engine import calculate_risk_matrix
 from app import config
-from app.services.intelligence import serialize_incident
+from app.services.area import area_summary
+from app.services.intelligence import (
+    civic_health,
+    distinct_eligible_reporters,
+    reconcile_community_verification,
+    serialize_incident,
+)
 from app.models.credit_transaction import CreditTransaction
 
 from .helpers import CONNAUGHT_PLACE, DatabaseTestCase
@@ -97,6 +104,145 @@ class ClusteringTests(DatabaseTestCase):
         result = self.report(user, "Somewhere in Delhi there is a broken footpath.", latitude=None, longitude=None)
         self.assertFalse(result["clustered"])
         self.assertIn("No GPS", result["match_reason"])
+
+    def test_terminal_incidents_are_not_matched_to_new_reports(self):
+        user = self.make_user()
+        description = "Large pothole on the CP inner ring near the metro gate."
+        first = self.report(user, description)["incident"]
+        first.status = "closed"
+        self.db.commit()
+
+        second = self.report(user, description)
+        self.assertFalse(second["clustered"])
+        self.assertNotEqual(second["incident"].id, first.id)
+        second["incident"].status = "resolved"
+        self.db.commit()
+
+        third = self.report(user, description)
+        self.assertFalse(third["clustered"])
+        self.assertNotEqual(third["incident"].id, second["incident"].id)
+
+    def test_in_progress_incidents_remain_matchable(self):
+        user = self.make_user()
+        description = "Large pothole on the CP inner ring near the metro gate."
+        first = self.report(user, description)["incident"]
+        first.status = "in_progress"
+        self.db.commit()
+
+        repeated = self.report(user, description)
+        self.assertTrue(repeated["clustered"])
+        self.assertEqual(repeated["incident"].id, first.id)
+
+    def test_closed_and_resolved_incidents_are_terminal_in_city_rollups(self):
+        user = self.make_user()
+        descriptions = (
+            "Pothole on Connaught Place inner ring beside the metro station.",
+            "Water leak flooding a lane in Dwarka Sector 12.",
+            "Overflowing garbage bins near the east Delhi market.",
+        )
+        incidents = [
+            self.report(
+                user,
+                description,
+                latitude=28.6328 + index * 0.01,
+                longitude=77.2197 + index * 0.01,
+            )["incident"]
+            for index, description in enumerate(descriptions)
+        ]
+        incidents[0].status = "in_progress"
+        incidents[1].status = "resolved"
+        incidents[2].status = "closed"
+        self.db.commit()
+
+        health = civic_health(self.db)
+        self.assertEqual(health["open_incidents"], 1)
+        self.assertEqual(health["resolved_incidents"], 2)
+        area = area_summary(self.db)["areas"][0]
+        self.assertEqual(area["open"], 1)
+        self.assertEqual(area["resolved"], 2)
+
+
+class CommunityVerificationTests(DatabaseTestCase):
+    def test_repeated_reports_by_one_user_do_not_verify_an_incident(self):
+        user = self.make_user("single-reporter@test.local")
+        description = "A large pothole on the CP inner ring is damaging vehicles."
+        reports = [self.report(user, description) for _ in range(3)]
+        incident = reports[-1]["incident"]
+
+        self.assertEqual(incident.report_count, 3)
+        self.assertEqual(distinct_eligible_reporters(self.db, incident.id), 1)
+        self.assertEqual(incident.trust_status, "Needs Verification")
+        self.assertEqual([row["credits_awarded"] for row in reports], [10, 0, 0])
+
+    def test_distinct_reporters_verify_without_officially_resolving(self):
+        description = "A large pothole on the CP inner ring is damaging vehicles."
+        incident = None
+        for index in range(3):
+            user = self.make_user(f"reporter{index}@test.local")
+            incident = self.report(user, description)["incident"]
+
+        self.assertIsNotNone(incident)
+        self.assertEqual(distinct_eligible_reporters(self.db, incident.id), 3)
+        self.assertEqual(incident.trust_status, "Verified")
+        self.assertEqual(incident.status, "open")
+
+    def test_verification_threshold_is_configurable_and_inactive_reporters_are_excluded(self):
+        with patch.object(config, "INCIDENT_VERIFICATION_REPORTER_THRESHOLD", 2):
+            active = self.make_user("active-reporter@test.local")
+            description = "A large pothole on the CP inner ring is damaging vehicles."
+            self.report(active, description)
+            inactive = self.make_user("inactive-reporter@test.local")
+            inactive.is_active = False
+            self.db.commit()
+            second = self.report(
+                inactive,
+                description,
+            )
+            additional = self.make_user("active-reporter-two@test.local")
+            third = self.report(
+                additional,
+                description,
+                latitude=28.5806,
+                longitude=77.0460,
+            )
+            final_reporter = self.make_user("active-reporter-three@test.local")
+            fourth = self.report(
+                final_reporter,
+                description,
+                latitude=28.5806,
+                longitude=77.0460,
+            )
+
+        incident = second["incident"]
+        self.assertEqual(distinct_eligible_reporters(self.db, incident.id), 1)
+        self.assertEqual(incident.trust_status, "Needs Verification")
+        self.assertEqual(third["incident"].id, fourth["incident"].id)
+        self.assertEqual(fourth["incident"].trust_status, "Verified")
+
+    def test_legacy_report_count_verification_is_reconciled(self):
+        user = self.make_user("legacy-status@test.local")
+        incident = self.report(
+            user,
+            "A large pothole on the CP inner ring is damaging vehicles.",
+        )["incident"]
+        incident.trust_status = "Verified"
+        self.db.commit()
+
+        changed = reconcile_community_verification(self.db)
+        self.db.refresh(incident)
+        self.assertEqual(changed, 1)
+        self.assertEqual(incident.trust_status, "Needs Verification")
+
+    def test_authority_reports_do_not_count_as_community_verification(self):
+        description = "A large pothole on the CP inner ring is damaging vehicles."
+        with patch.object(config, "INCIDENT_VERIFICATION_REPORTER_THRESHOLD", 2):
+            citizen = self.make_user("community-reporter@test.local")
+            incident = self.report(citizen, description)["incident"]
+            authority = self.make_authority()
+            self.report(authority, description)
+
+        self.assertEqual(distinct_eligible_reporters(self.db, incident.id), 1)
+        self.assertEqual(incident.trust_status, "Needs Verification")
 
 
 class ClassifierTests(unittest.TestCase):

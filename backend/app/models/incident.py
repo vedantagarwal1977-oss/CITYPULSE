@@ -3,6 +3,10 @@ from sqlalchemy.sql import func
 
 from ..database import Base
 
+ACTIVE_INCIDENT_STATUSES = ("open", "in_progress")
+TERMINAL_INCIDENT_STATUSES = ("resolved", "closed")
+INCIDENT_STATUSES = ACTIVE_INCIDENT_STATUSES + TERMINAL_INCIDENT_STATUSES
+
 
 class CivicIncident(Base):
     __tablename__ = "civic_incidents"

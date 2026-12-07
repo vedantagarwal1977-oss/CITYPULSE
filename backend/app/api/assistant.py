@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session
 
 from .. import config
 from ..database import get_db
-from ..models.incident import CivicIncident
+from ..models.incident import TERMINAL_INCIDENT_STATUSES, CivicIncident
 from ..services import credits as credit_service
 from ..services.area import analyze_area
 from ..services.clock import utcnow
@@ -107,7 +107,7 @@ def _answer(query: str, db: Session) -> dict:
     else:
         top = (
             db.query(CivicIncident)
-            .filter(CivicIncident.status != "resolved")
+            .filter(CivicIncident.status.notin_(TERMINAL_INCIDENT_STATUSES))
             .order_by(CivicIncident.severity.desc())
             .first()
         )
@@ -123,7 +123,7 @@ def _answer(query: str, db: Session) -> dict:
 
     incidents = (
         db.query(CivicIncident)
-        .filter(CivicIncident.status != "resolved")
+        .filter(CivicIncident.status.notin_(TERMINAL_INCIDENT_STATUSES))
         .order_by(CivicIncident.severity.desc())
         .limit(5)
         .all()
@@ -159,7 +159,7 @@ def suggestions(db: Session = Depends(get_db)):
     now = utcnow()
     top = (
         db.query(CivicIncident)
-        .filter(CivicIncident.status != "resolved")
+        .filter(CivicIncident.status.notin_(TERMINAL_INCIDENT_STATUSES))
         .order_by(CivicIncident.severity.desc())
         .first()
     )

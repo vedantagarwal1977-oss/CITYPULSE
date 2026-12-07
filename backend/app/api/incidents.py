@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, Path, Query
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -13,7 +15,7 @@ from .. import config
 from ..core.security import get_current_user, is_authority
 from ..database import get_db
 from ..models.civic_action import CivicAction
-from ..models.incident import CivicIncident
+from ..models.incident import INCIDENT_STATUSES, CivicIncident
 from ..models.user import User
 from ..services import credits as credit_service
 from ..services.accountability import (
@@ -23,7 +25,7 @@ from ..services.accountability import (
     sla_state,
 )
 from ..services.clock import utcnow
-from ..services.errors import ConflictError, NotFoundError
+from ..services.errors import ConflictError, NotFoundError, ValidationError
 from ..services.intelligence import (
     action_catalog,
     apply_community_action,
@@ -40,13 +42,11 @@ from ..services.intelligence import (
 
 router = APIRouter(prefix="/api/incidents", tags=["Incidents"])
 
-OPEN_EXCLUDED = {"resolved", "closed"}
-
 
 class ActionBody(BaseModel):
-    action_type: str
+    action_type: str = Field(min_length=1, max_length=64)
     description: str = ""
-    evidence_url: str | None = None
+    evidence_url: str | None = Field(default=None, max_length=1000)
 
 
 class VerificationBody(BaseModel):
@@ -55,7 +55,7 @@ class VerificationBody(BaseModel):
 
 
 class ResolutionBody(BaseModel):
-    after_image_url: str | None = None
+    after_image_url: str | None = Field(default=None, max_length=1000)
     verification_notes: str = Field(default="", max_length=500)
 
 
@@ -71,7 +71,7 @@ def _get_incident(db: Session, incident_id: int) -> CivicIncident:
 # ---------------------------------------------------------------------------
 @router.get("/", summary="List incidents with photo, priority and SLA state")
 def get_incidents(
-    status: str | None = Query(default=None, description="open | in_progress | resolved"),
+    status: str | None = Query(default=None, description="open | in_progress | resolved | closed"),
     category: str | None = Query(default=None),
     area: str | None = Query(default=None, description="substring match on the affected area"),
     breached_only: bool = Query(default=False),
@@ -79,7 +79,12 @@ def get_incidents(
     db: Session = Depends(get_db),
 ):
     query = db.query(CivicIncident)
-    if status:
+    if status is not None:
+        if status not in INCIDENT_STATUSES:
+            raise ValidationError(
+                f"Unknown incident status '{status}'.",
+                extra={"allowed": list(INCIDENT_STATUSES)},
+            )
         query = query.filter(CivicIncident.status == status)
     if category:
         query = query.filter(CivicIncident.category == category)
@@ -206,7 +211,7 @@ def credit_catalog():
 # single incident
 # ---------------------------------------------------------------------------
 @router.get("/{incident_id}")
-def get_incident(incident_id: int, db: Session = Depends(get_db)):
+def get_incident(incident_id: Annotated[int, Path(ge=1)], db: Session = Depends(get_db)):
     incident = _get_incident(db, incident_id)
     now = utcnow()
     reports = incident_reports(db, incident_id)
@@ -267,14 +272,14 @@ def get_incident(incident_id: int, db: Session = Depends(get_db)):
 
 
 @router.get("/{incident_id}/reports")
-def get_incident_reports(incident_id: int, db: Session = Depends(get_db)):
+def get_incident_reports(incident_id: Annotated[int, Path(ge=1)], db: Session = Depends(get_db)):
     _get_incident(db, incident_id)
     return incident_reports(db, incident_id)
 
 
 @router.post("/{incident_id}/actions", summary="Record a community action")
 def community_action(
-    incident_id: int,
+    incident_id: Annotated[int, Path(ge=1)],
     body: ActionBody,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
@@ -309,8 +314,8 @@ def community_action(
 
 @router.post("/{incident_id}/actions/{action_id}/verify", summary="Confirm or reject a pending action")
 def verify_action(
-    incident_id: int,
-    action_id: int,
+    incident_id: Annotated[int, Path(ge=1)],
+    action_id: Annotated[int, Path(ge=1)],
     body: VerificationBody,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
@@ -334,7 +339,7 @@ def verify_action(
 
 @router.post("/{incident_id}/resolve", summary="Officially close an incident (authority only)")
 def resolve(
-    incident_id: int,
+    incident_id: Annotated[int, Path(ge=1)],
     body: ResolutionBody | None = None,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
@@ -349,7 +354,7 @@ def resolve(
 
 @router.post("/{incident_id}/verify-resolution", summary="Verify a fix with an after-photo")
 def verify_resolution(
-    incident_id: int,
+    incident_id: Annotated[int, Path(ge=1)],
     body: ResolutionBody,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
@@ -384,7 +389,7 @@ def verify_resolution(
 
 
 @router.get("/{incident_id}/sla")
-def incident_sla(incident_id: int, db: Session = Depends(get_db)):
+def incident_sla(incident_id: Annotated[int, Path(ge=1)], db: Session = Depends(get_db)):
     incident = _get_incident(db, incident_id)
     state = sla_state(incident)
     return {"incident_id": incident.id, "status": incident.status, **state}

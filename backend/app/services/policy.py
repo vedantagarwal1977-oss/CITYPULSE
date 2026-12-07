@@ -14,13 +14,13 @@ from sqlalchemy.orm import Session
 
 from ai.risk.risk_engine import calculate_risk_matrix
 
-from ..models.incident import CivicIncident
+from ..models.incident import TERMINAL_INCIDENT_STATUSES, CivicIncident
 from . import live
 from .area import CATEGORY_DIRECTIVES
 from .accountability import sla_state
 from .clock import utcnow
 
-OPEN_STATES_EXCLUDED = {"resolved", "closed"}
+OPEN_STATES_EXCLUDED = TERMINAL_INCIDENT_STATUSES
 
 
 def _as_naive_utc(value):

@@ -101,7 +101,8 @@ def prepare_alembic() -> None:
     tables = set(inspector.get_table_names())
     if "alembic_version" not in tables:
         if tables:
-            command.stamp(config, "head")
+            command.stamp(config, "0001")
+            command.upgrade(config, "head")
         else:
             command.upgrade(config, "head")
     else:

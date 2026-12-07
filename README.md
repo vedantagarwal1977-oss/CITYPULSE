@@ -32,7 +32,9 @@ layer and no placeholder endpoint.
 
 | **Response deadlines (SLA)** | Every incident gets a window from its priority. Breaches are surfaced in the UI, on the public scorecard, and swept in the background. |
 
-| **Citizen Credits** | The payout table lives in one place (`backend/app/services/credits.py`) and the API, the UI and the assistant all read from it. Immediate actions pay once per citizen per incident; higher-value claims wait for another human. Credits can never buy priority. |
+| **Citizen Credits** | The payout table lives in one place (`backend/app/services/credits.py`) and the API, the UI and the assistant all read from it. Database-backed idempotency and a configurable cumulative daily cap protect payouts; immediate actions pay once per citizen per incident, and higher-value claims wait for another human. Credits can never buy priority. |
+
+Community verification requires the configured number of distinct, active citizen reporters whose reports are not marked suspicious. The default is three. This trust label is separate from an official authority resolution.
 
 | **Accountability** | Public scorecard, department league table, per-incident action ledger, and a resolution workflow that requires evidence. |
 
@@ -195,6 +197,8 @@ static build somewhere else, and set `CORS_ORIGINS` to that origin.
 | `DATABASE_URL` | PostgreSQL is the Docker Compose default. SQLite remains available for local/pilot deployments. |
 
 | `ENABLE_LIVE_DATA` | OpenStreetMap/Open-Meteo lookups. Turn off for a fully offline instance — the app degrades to cached values and labels them as such. |
+| `MAX_CREDITS_PER_DAY` | Maximum positive credits awarded to one user per UTC day (default `60`). |
+| `INCIDENT_VERIFICATION_REPORTER_THRESHOLD` | Distinct eligible reporters required for community verification (default `3`). |
 
 | `CITYPULSE_USER_AGENT` | Nominatim requires a descriptive UA with real contact info; placeholder domains get HTTP 403. Set this before public traffic. |
 

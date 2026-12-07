@@ -277,7 +277,7 @@ def seed_if_empty(db: Session) -> dict:
         incident.first_report_at = stamp
         incident.last_report_at = stamp
         incident.status = "resolved"
-        incident.trust_status = "Verified"
+        incident.trust_status = "Needs Verification"
         db.add(
             CivicAction(
                 incident_id=incident.id,

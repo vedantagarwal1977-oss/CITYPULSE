@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 from .. import config
 from ..core.security import get_optional_user, is_authority, require_authority
 from ..database import engine, get_db
-from ..models.incident import CivicIncident
+from ..models.incident import INCIDENT_STATUSES, TERMINAL_INCIDENT_STATUSES, CivicIncident
 from ..models.post import Post
 from ..models.user import User
 from ..services import live
@@ -55,7 +55,11 @@ def deep_health(db: Session = Depends(get_db)) -> dict:
         "counts": {
             "users": db.query(User).count(),
             "incidents": db.query(CivicIncident).count(),
-            "open_incidents": db.query(CivicIncident).filter(CivicIncident.status != "resolved").count(),
+            "open_incidents": (
+                db.query(CivicIncident)
+                .filter(CivicIncident.status.notin_(TERMINAL_INCIDENT_STATUSES))
+                .count()
+            ),
             "reports": db.query(Post).count(),
         },
         "sla": breach_summary(db),
@@ -78,11 +82,12 @@ def meta(current: User | None = Depends(get_optional_user)) -> dict:
         "environment": config.ENVIRONMENT,
         "cluster_radius_m": config.CLUSTER_RADIUS_METERS,
         "area_radius_m": config.AREA_RADIUS_METERS,
+        "incident_verification_reporter_threshold": config.INCIDENT_VERIFICATION_REPORTER_THRESHOLD,
         "live_data_enabled": config.ENABLE_LIVE_DATA,
         "categories": category_directory(),
         "credits": action_catalog(),
         "trust_labels": ["Verified", "Needs Verification", "Suspicious"],
-        "incident_statuses": ["open", "in_progress", "resolved"],
+        "incident_statuses": list(INCIDENT_STATUSES),
         "map": {
             "tile_url": "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",
             "attribution": "© OpenStreetMap contributors",

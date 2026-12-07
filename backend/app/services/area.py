@@ -31,7 +31,7 @@ from ai.duplicate_detection.matcher import haversine_meters
 from ai.risk.risk_engine import DELHI_PINCODE_RISK_DB
 
 from .. import config
-from ..models.incident import CivicIncident
+from ..models.incident import TERMINAL_INCIDENT_STATUSES, CivicIncident
 from . import live
 from .accountability import priority_for, sla_state
 from .http import LiveResult
@@ -160,8 +160,8 @@ def incidents_near(db: Session, latitude: float, longitude: float, radius_m: flo
 
 
 def _civic_evidence(rows: list[tuple[CivicIncident, float]], now: datetime) -> dict:
-    open_rows = [(i, d) for i, d in rows if (i.status or "") not in {"resolved", "closed"}]
-    resolved_rows = [(i, d) for i, d in rows if (i.status or "") in {"resolved", "closed"}]
+    open_rows = [(i, d) for i, d in rows if (i.status or "") not in TERMINAL_INCIDENT_STATUSES]
+    resolved_rows = [(i, d) for i, d in rows if (i.status or "") in TERMINAL_INCIDENT_STATUSES]
     total_reports = sum(int(i.report_count or 1) for i, _ in rows)
     severities = [float(i.severity or 0) for i, _ in rows]
 
@@ -181,7 +181,7 @@ def _civic_evidence(rows: list[tuple[CivicIncident, float]], now: datetime) -> d
             category,
             {"category": category, "department": incident.department or "Public Works", "open": 0, "resolved": 0, "worst_severity": 0.0, "reports": 0},
         )
-        if (incident.status or "") in {"resolved", "closed"}:
+        if (incident.status or "") in TERMINAL_INCIDENT_STATUSES:
             entry["resolved"] += 1
         else:
             entry["open"] += 1
@@ -495,7 +495,7 @@ def area_summary(db: Session, now: datetime | None = None, limit: int = 12) -> d
 
     rows = []
     for area, items in grouped.items():
-        open_items = [i for i in items if (i.status or "") not in {"resolved", "closed"}]
+        open_items = [i for i in items if (i.status or "") not in TERMINAL_INCIDENT_STATUSES]
         breaches = sum(1 for i in open_items if sla_state(i, now)["state"] == "breached")
         severities = [float(i.severity or 0) for i in items]
         load = sum(float(i.severity or 0) for i in open_items)

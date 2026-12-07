@@ -27,9 +27,9 @@ from .api.posts import router as posts_router
 from .api.system import router as system_router
 from .api.uploads import router as uploads_router
 from .database import Base, SessionLocal, adopt_legacy_database, engine
-from .models import CivicAction, CivicIncident, CreditTransaction, IncidentReport, Post, User  # noqa: F401
+from .models import CivicAction, CivicIncident, CreditDailyUsage, CreditTransaction, IncidentReport, Post, User  # noqa: F401
 from .services.errors import CityPulseError
-from .services.intelligence import escalation_sweep
+from .services.intelligence import escalation_sweep, reconcile_community_verification
 from .services.migrations import apply_additive_migrations
 from .services.migrations import prepare_alembic
 from .services.seed import seed_if_empty
@@ -75,6 +75,9 @@ async def lifespan(app: FastAPI):
             )
         elif result.get("reason"):
             logger.info("Demo data seeding skipped: %s", result["reason"])
+        reconciled = reconcile_community_verification(db)
+        if reconciled:
+            logger.info("Reconciled community verification for %s incident(s)", reconciled)
         escalation_sweep(db)
 
     UPLOAD_DIR.mkdir(parents=True, exist_ok=True)

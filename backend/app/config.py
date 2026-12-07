@@ -40,6 +40,13 @@ def _number(name: str, default: float) -> float:
         return default
 
 
+def _integer(name: str, default: int) -> int:
+    raw = os.getenv(name)
+    if raw is None or not raw.strip():
+        return default
+    return int(raw)
+
+
 def _csv(name: str, default: list[str]) -> list[str]:
     raw = os.getenv(name)
     if not raw:
@@ -186,6 +193,11 @@ CACHE_ENABLED = _flag("CITYPULSE_CACHE_ENABLED", True)
 CLUSTER_RADIUS_METERS = _number("CLUSTER_RADIUS_METERS", 180.0)
 AREA_RADIUS_METERS = _number("AREA_RADIUS_METERS", 1500.0)
 MAX_AMENITY_RADIUS_METERS = _number("MAX_AMENITY_RADIUS_METERS", 900.0)
+MAX_CREDITS_PER_DAY = max(0, _integer("MAX_CREDITS_PER_DAY", 60))
+INCIDENT_VERIFICATION_REPORTER_THRESHOLD = max(
+    1,
+    _integer("INCIDENT_VERIFICATION_REPORTER_THRESHOLD", 3),
+)
 
 # Email domains accepted without full deliverability validation. The shipped
 # demo accounts use @citypulse.local, which strict email validation rejects as
@@ -227,6 +239,8 @@ def describe() -> dict:
         "live_data_enabled": ENABLE_LIVE_DATA,
         "cache_dir": str(CACHE_DIR),
         "cluster_radius_m": CLUSTER_RADIUS_METERS,
+        "max_credits_per_day": MAX_CREDITS_PER_DAY,
+        "incident_verification_reporter_threshold": INCIDENT_VERIFICATION_REPORTER_THRESHOLD,
         "cors_origins": CORS_ORIGINS,
         "jwt_secret_is_default": USING_DEV_SECRET,
         "serve_frontend": SERVE_FRONTEND and FRONTEND_DIST.exists(),

@@ -1,4 +1,4 @@
-from sqlalchemy import BigInteger, Boolean, Column, ForeignKey, Integer, String, Text, TIMESTAMP
+from sqlalchemy import BigInteger, Boolean, Column, ForeignKey, Integer, String, Text, TIMESTAMP, UniqueConstraint
 from sqlalchemy.sql import func
 
 from ..database import Base
@@ -6,6 +6,14 @@ from ..database import Base
 
 class CivicAction(Base):
     __tablename__ = "civic_actions"
+    __table_args__ = (
+        UniqueConstraint(
+            "incident_id",
+            "user_id",
+            "action_type",
+            name="uq_civic_actions_incident_user_type",
+        ),
+    )
 
     id = Column(Integer, primary_key=True, index=True, autoincrement=True)
 

@@ -20,6 +20,8 @@ import logging
 import re
 from datetime import datetime
 
+from sqlalchemy import case, func
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 # The repository root is placed on sys.path by the app package bootstrap.
@@ -30,7 +32,11 @@ from ai.risk.risk_engine import calculate_risk_matrix
 
 from .. import config
 from ..models.civic_action import CivicAction
-from ..models.incident import CivicIncident
+from ..models.incident import (
+    ACTIVE_INCIDENT_STATUSES,
+    TERMINAL_INCIDENT_STATUSES,
+    CivicIncident,
+)
 from ..models.incident_report import IncidentReport
 from ..models.post import Post
 from ..models.user import User
@@ -58,8 +64,62 @@ AREA_HINTS = sorted(live.OFFLINE_NAMES.keys(), key=len, reverse=True)
 # ---------------------------------------------------------------------------
 # helpers
 # ---------------------------------------------------------------------------
-def award_credits(db: Session, user: User, amount: int, reason: str, action_id=None) -> int:
-    return credit_service.award_credits(db, user, amount, reason, action_id)
+def award_credits(
+    db: Session,
+    user: User,
+    amount: int,
+    reason: str,
+    action_id: int | None = None,
+    *,
+    idempotency_key: str | None = None,
+) -> int:
+    return credit_service.award_credits(
+        db,
+        user,
+        amount,
+        reason,
+        action_id,
+        idempotency_key=idempotency_key,
+    )
+
+
+def distinct_eligible_reporters(db: Session, incident_id: int) -> int:
+    return int(
+        db.query(func.count(func.distinct(Post.user_id)))
+        .select_from(IncidentReport)
+        .join(Post, Post.id == IncidentReport.post_id)
+        .join(User, User.id == Post.user_id)
+        .filter(
+            IncidentReport.incident_id == incident_id,
+            User.is_active.is_(True),
+            User.role == "citizen",
+            Post.trust_status != "Suspicious",
+        )
+        .scalar()
+        or 0
+    )
+
+
+def _refresh_community_verification(db: Session, incident: CivicIncident) -> int:
+    reporters = distinct_eligible_reporters(db, incident.id)
+    if incident.trust_status != "Suspicious":
+        if reporters >= config.INCIDENT_VERIFICATION_REPORTER_THRESHOLD:
+            incident.trust_status = "Verified"
+        elif incident.trust_status == "Verified":
+            incident.trust_status = "Needs Verification"
+    return reporters
+
+
+def reconcile_community_verification(db: Session) -> int:
+    """Re-evaluate legacy incident trust labels using distinct eligible reporters."""
+    changed = 0
+    for incident in db.query(CivicIncident).all():
+        old_status = incident.trust_status
+        _refresh_community_verification(db, incident)
+        changed += incident.trust_status != old_status
+    if changed:
+        db.commit()
+    return changed
 
 
 def area_context_for(latitude: float | None, longitude: float | None) -> dict:
@@ -93,7 +153,11 @@ def find_matching_incident(
         return None, 0.0, "No GPS — this report cannot be spatially clustered yet"
 
     radius = float(radius_m or config.CLUSTER_RADIUS_METERS)
-    candidates = db.query(CivicIncident).filter(CivicIncident.status != "resolved").all()
+    candidates = (
+        db.query(CivicIncident)
+        .filter(CivicIncident.status.notin_(TERMINAL_INCIDENT_STATUSES))
+        .all()
+    )
     best: CivicIncident | None = None
     best_score = 0.0
     reason = ""
@@ -195,14 +259,23 @@ def ingest_post(db: Session, user: User, data: dict) -> dict:
 
     incident, confidence, reason = find_matching_incident(db, post)
     clustered = incident is not None
+    first_report_for_user = True
 
     if incident is not None:
+        first_report_for_user = (
+            db.query(IncidentReport.id)
+            .join(Post, Post.id == IncidentReport.post_id)
+            .filter(
+                IncidentReport.incident_id == incident.id,
+                Post.user_id == user.id,
+            )
+            .first()
+            is None
+        )
         incident.report_count = (incident.report_count or 0) + 1
         incident.last_report_at = now
         incident.confidence = min(float(incident.confidence or 0) + 0.08, 0.99)
         incident.severity = max(float(incident.severity or 0), analysis["severity"])
-        if trust_eval["trust_status"] == "Verified" or (incident.report_count or 0) >= 3:
-            incident.trust_status = "Verified"
         incident.city_health_impact = min(99, (incident.report_count or 1) * 4 + float(incident.severity or 0) / 5)
         incident.pincode = incident.pincode or post.pincode
         incident.zone = incident.zone or area_context.get("zone")
@@ -218,7 +291,11 @@ def ingest_post(db: Session, user: User, data: dict) -> dict:
             confidence=analysis["confidence"],
             report_count=1,
             status="open",
-            trust_status=trust_eval["trust_status"],
+            trust_status=(
+                "Suspicious"
+                if trust_eval["trust_status"] == "Suspicious"
+                else "Needs Verification"
+            ),
             affected_area=data.get("address") or area_context.get("area_name") or "Delhi",
             zone=area_context.get("zone"),
             pincode=post.pincode,
@@ -237,14 +314,29 @@ def ingest_post(db: Session, user: User, data: dict) -> dict:
             match_reason=reason,
         )
     )
+    db.flush()
+    _refresh_community_verification(db, incident)
 
-    credit_amount = (
-        CREDIT_MAP["verified_problem"] if trust_eval["trust_status"] == "Verified" else CREDIT_MAP["report"]
-    )
-    award_credits(db, user, credit_amount, f"Civic report ({trust_eval['trust_status']})")
+    credit_amount = 0
+    if first_report_for_user:
+        requested_credit_amount = (
+            CREDIT_MAP["verified_problem"] if trust_eval["trust_status"] == "Verified" else CREDIT_MAP["report"]
+        )
+        credit_amount = award_credits(
+            db,
+            user,
+            requested_credit_amount,
+            "Civic report reward",
+            idempotency_key=f"incident-report:{incident.id}:user:{user.id}",
+        )
     if trust_eval.get("ai_image_suspected"):
-        award_credits(db, user, credit_service.AI_IMAGE_PENALTY, "Suspected AI-generated image (automatic review penalty)")
-        credit_amount += credit_service.AI_IMAGE_PENALTY
+        credit_amount += award_credits(
+            db,
+            user,
+            credit_service.AI_IMAGE_PENALTY,
+            "Suspected AI-generated image (automatic review penalty)",
+            idempotency_key=f"post:{post.id}:ai-image-penalty",
+        )
 
     db.commit()
     db.refresh(incident)
@@ -414,8 +506,8 @@ def incident_evidence(db: Session, incident: CivicIncident) -> dict:
 def civic_health(db: Session, now: datetime | None = None) -> dict:
     now = now or utcnow()
     incidents = db.query(CivicIncident).all()
-    open_incidents = [i for i in incidents if (i.status or "") not in {"resolved", "closed"}]
-    resolved = [i for i in incidents if (i.status or "") in {"resolved", "closed"}]
+    open_incidents = [i for i in incidents if (i.status or "") not in TERMINAL_INCIDENT_STATUSES]
+    resolved = [i for i in incidents if (i.status or "") in TERMINAL_INCIDENT_STATUSES]
     verified = [i for i in incidents if i.trust_status == "Verified"]
     total = len(incidents) or 1
     resolution_rate = round(100 * len(resolved) / total, 1)
@@ -438,7 +530,7 @@ def civic_health(db: Session, now: datetime | None = None) -> dict:
 
     area_rows = []
     for name, rows in areas.items():
-        open_rows = [r for r in rows if (r.status or "") not in {"resolved", "closed"}]
+        open_rows = [r for r in rows if (r.status or "") not in TERMINAL_INCIDENT_STATUSES]
         load = sum(float(r.severity or 0) for r in open_rows)
         resolved_count = len(rows) - len(open_rows)
         breached = sum(1 for r in open_rows if sla_state(r, now)["state"] == "breached")
@@ -470,7 +562,7 @@ def civic_health(db: Session, now: datetime | None = None) -> dict:
         categories.setdefault(incident.category or "Infrastructure", []).append(incident)
     breakdown = []
     for category, rows in categories.items():
-        open_c = [r for r in rows if (r.status or "") not in {"resolved", "closed"}]
+        open_c = [r for r in rows if (r.status or "") not in TERMINAL_INCIDENT_STATUSES]
         breakdown.append(
             {
                 "label": category,
@@ -621,6 +713,9 @@ def apply_community_action(
     evidence_url: str | None = None,
 ) -> CivicAction:
     """Record a citizen action, paying credits only under the published rules."""
+    action_type = (action_type or "").strip()
+    if user.id is None or user.id <= 0 or incident.id is None or incident.id <= 0:
+        raise ValidationError("A saved user and incident are required to record an action.")
     policy_row = credit_service.ACTION_POLICIES.get(action_type)
     if policy_row is None:
         raise ValidationError(
@@ -629,21 +724,6 @@ def apply_community_action(
         )
     if policy_row.needs_evidence and not (evidence_url or "").strip():
         raise ValidationError(f"'{policy_row.label}' requires an evidence URL (upload a photo first).")
-
-    existing = (
-        db.query(CivicAction)
-        .filter(
-            CivicAction.incident_id == incident.id,
-            CivicAction.user_id == user.id,
-            CivicAction.action_type == action_type,
-        )
-        .first()
-    )
-    if existing is not None:
-        raise ConflictError(
-            f"You already recorded '{policy_row.label}' for this incident.",
-            extra={"action_id": existing.id, "verification_status": existing.verification_status},
-        )
 
     now = utcnow()
     auto_verified = policy_row.verification == "immediate"
@@ -660,13 +740,51 @@ def apply_community_action(
         verified_at=now if auto_verified else None,
         created_at=now,
     )
-    db.add(action)
-    db.flush()
+    try:
+        credit_service.ensure_sqlite_write_transaction(db)
+        with db.begin_nested():
+            active_incident = (
+                db.query(CivicIncident)
+                .filter(
+                    CivicIncident.id == incident.id,
+                    CivicIncident.status.in_(ACTIVE_INCIDENT_STATUSES),
+                )
+                .update(
+                    {CivicIncident.last_action_at: now},
+                    synchronize_session=False,
+                )
+            )
+            if active_incident != 1:
+                raise ConflictError("This incident is closed and no longer accepts community actions.")
+            db.add(action)
+            db.flush()
+    except IntegrityError as exc:
+        existing = (
+            db.query(CivicAction)
+            .filter(
+                CivicAction.incident_id == incident.id,
+                CivicAction.user_id == user.id,
+                CivicAction.action_type == action_type,
+            )
+            .first()
+        )
+        if existing is not None:
+            raise ConflictError(
+                f"You already recorded '{policy_row.label}' for this incident.",
+                extra={"action_id": existing.id, "verification_status": existing.verification_status},
+            ) from exc
+        raise
 
     _apply_action_effects(db, incident, action_type, now)
 
     if auto_verified:
-        award_credits(db, user, policy_row.credits, f"Civic action: {policy_row.label}", action.id)
+        action.credits_awarded = award_credits(
+            db,
+            user,
+            policy_row.credits,
+            f"Civic action: {policy_row.label}",
+            action.id,
+        )
 
     user.reputation = credit_service.reputation_for_user(db, user)["reputation_score"]
 
@@ -678,20 +796,25 @@ def apply_community_action(
 
 
 def _apply_action_effects(db: Session, incident: CivicIncident, action_type: str, now: datetime) -> None:
+    updates = {CivicIncident.last_action_at: now}
     if action_type == "support":
-        incident.support_count = (incident.support_count or 0) + 1
-        if (incident.report_count or 0) >= 2:
-            incident.trust_status = "Verified"
+        updates[CivicIncident.support_count] = func.coalesce(CivicIncident.support_count, 0) + 1
     elif action_type == "flag":
-        incident.flag_count = (incident.flag_count or 0) + 1
-        if (incident.flag_count or 0) >= 3:
-            incident.trust_status = "Suspicious"
+        updates[CivicIncident.flag_count] = func.coalesce(CivicIncident.flag_count, 0) + 1
     elif action_type in {"add_evidence", "verify"}:
-        incident.evidence_count = (incident.evidence_count or 0) + 1
+        updates[CivicIncident.evidence_count] = func.coalesce(CivicIncident.evidence_count, 0) + 1
     elif action_type in {"physical_resolution", "cleanup", "volunteer", "community_action"}:
-        if (incident.status or "open") == "open":
-            incident.status = "in_progress"
-    incident.last_action_at = now
+        updates[CivicIncident.status] = case(
+            (CivicIncident.status == "open", "in_progress"),
+            else_=CivicIncident.status,
+        )
+    db.query(CivicIncident).filter(CivicIncident.id == incident.id).update(
+        updates,
+        synchronize_session=False,
+    )
+    db.refresh(incident)
+    if action_type == "flag" and (incident.flag_count or 0) >= 3:
+        incident.trust_status = "Suspicious"
 
 
 def verify_civic_action(
@@ -729,25 +852,68 @@ def verify_civic_action(
     incident = db.query(CivicIncident).filter(CivicIncident.id == action.incident_id).first()
     owner = db.query(User).filter(User.id == action.user_id).first()
 
-    action.verified_by = verifier.id
-    action.verified_at = now
-    action.verification_note = (note or "")[:500]
+    new_status = "verified" if approve else "rejected"
+    changed = (
+        db.query(CivicAction)
+        .filter(
+            CivicAction.id == action.id,
+            CivicAction.verification_status == "pending",
+        )
+        .update(
+            {
+                CivicAction.verification_status: new_status,
+                CivicAction.verified_by: verifier.id,
+                CivicAction.verified_at: now,
+                CivicAction.verification_note: (note or "")[:500],
+            },
+            synchronize_session=False,
+        )
+    )
+    if changed != 1:
+        db.refresh(action)
+        raise ConflictError(
+            f"This action is already {action.verification_status}.",
+            extra={"action_id": action.id},
+        )
+    db.refresh(action)
 
     if approve:
-        action.verification_status = "verified"
         action.credits_released = True
-        action.credits_awarded = policy_row.credits
+        action.credits_awarded = 0
         if owner is not None:
-            award_credits(db, owner, policy_row.credits, f"Confirmed {policy_row.label}", action.id)
+            action.credits_awarded = award_credits(
+                db,
+                owner,
+                policy_row.credits,
+                f"Confirmed {policy_row.label}",
+                action.id,
+            )
             owner.reputation = credit_service.reputation_for_user(db, owner)["reputation_score"]
         if incident is not None:
             if action.action_type in {"add_evidence", "physical_resolution", "verify_fixed_problem"}:
-                incident.evidence_count = (incident.evidence_count or 0) + 1
-            if action.action_type in {"physical_resolution", "verify_fixed_problem"}:
-                incident.status = "resolved"
-            incident.last_action_at = now
+                db.query(CivicIncident).filter(CivicIncident.id == incident.id).update(
+                    {
+                        CivicIncident.evidence_count: func.coalesce(CivicIncident.evidence_count, 0) + 1,
+                        CivicIncident.last_action_at: now,
+                    },
+                    synchronize_session=False,
+                )
+            if (
+                action.action_type == "verify_fixed_problem"
+                and authority
+                and incident.status in ACTIVE_INCIDENT_STATUSES
+            ):
+                db.query(CivicIncident).filter(
+                    CivicIncident.id == incident.id,
+                    CivicIncident.status.in_(ACTIVE_INCIDENT_STATUSES),
+                ).update(
+                    {
+                        CivicIncident.status: "resolved",
+                        CivicIncident.last_action_at: now,
+                    },
+                    synchronize_session=False,
+                )
     else:
-        action.verification_status = "rejected"
         action.credits_awarded = 0
         action.credits_released = False
         if owner is not None:
@@ -787,21 +953,50 @@ def resolve_incident(db: Session, incident: CivicIncident, actor: User, note: st
         raise ForbiddenError("Only municipal authorities can close an incident officially.")
 
     now = utcnow()
-    incident.status = "resolved"
-    incident.last_action_at = now
-    action = CivicAction(
-        incident_id=incident.id,
-        user_id=actor.id,
-        action_type="verify_fixed_problem",
-        description=note or "Officially marked resolved by the municipal authority",
-        verification_status="verified",
-        credits_awarded=0,
-        credits_released=True,
-        verified_by=actor.id,
-        verified_at=now,
-        created_at=now,
+    changed = (
+        db.query(CivicIncident)
+        .filter(
+            CivicIncident.id == incident.id,
+            CivicIncident.status.in_(ACTIVE_INCIDENT_STATUSES),
+        )
+        .update(
+            {
+                CivicIncident.status: "resolved",
+                CivicIncident.last_action_at: now,
+            },
+            synchronize_session=False,
+        )
     )
-    db.add(action)
+    if changed != 1:
+        db.refresh(incident)
+        if incident.status in TERMINAL_INCIDENT_STATUSES:
+            raise ConflictError(f"This incident is already {incident.status}.")
+        raise ConflictError("This incident cannot transition to resolved from its current status.")
+
+    existing_action = (
+        db.query(CivicAction)
+        .filter(
+            CivicAction.incident_id == incident.id,
+            CivicAction.user_id == actor.id,
+            CivicAction.action_type == "verify_fixed_problem",
+        )
+        .first()
+    )
+    if existing_action is None:
+        db.add(
+            CivicAction(
+                incident_id=incident.id,
+                user_id=actor.id,
+                action_type="verify_fixed_problem",
+                description=note or "Officially marked resolved by the municipal authority",
+                verification_status="verified",
+                credits_awarded=0,
+                credits_released=True,
+                verified_by=actor.id,
+                verified_at=now,
+                created_at=now,
+            )
+        )
     db.commit()
     db.refresh(incident)
     return incident
@@ -811,7 +1006,11 @@ def escalation_sweep(db: Session, now: datetime | None = None) -> list[int]:
     """Flag incidents that have breached their SLA (idempotent, used by the scheduler)."""
     now = now or utcnow()
     escalated: list[int] = []
-    rows = db.query(CivicIncident).filter(CivicIncident.status.notin_(["resolved", "closed"])).all()
+    rows = (
+        db.query(CivicIncident)
+        .filter(CivicIncident.status.notin_(TERMINAL_INCIDENT_STATUSES))
+        .all()
+    )
     for incident in rows:
         if sla_state(incident, now)["state"] == "breached" and not incident.escalated:
             incident.escalated = True

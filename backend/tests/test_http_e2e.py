@@ -337,6 +337,45 @@ class EndToEndTests(unittest.TestCase):
         self.assertIn("/api/area/analyze", schema["paths"])
         self.assertIn("/api/incidents/{incident_id}/actions/{action_id}/verify", schema["paths"])
 
+    def test_13_incident_ids_statuses_and_action_types_are_validated(self):
+        status, _ = request(self.base, "/api/incidents/-1")
+        self.assertEqual(status, 422)
+
+        status, invalid_status = request(self.base, "/api/incidents/?status=unknown")
+        self.assertEqual(status, 422, invalid_status)
+
+        status, meta = request(self.base, "/api/meta")
+        self.assertEqual(status, 200)
+        self.assertIn("closed", meta["incident_statuses"])
+
+        status, session = request(
+            self.base,
+            "/api/auth/login",
+            "POST",
+            {"email": "citizen@citypulse.local", "password": "password123"},
+        )
+        self.assertEqual(status, 200)
+        token = session["access_token"]
+        status, incidents = request(self.base, "/api/incidents/?status=open")
+        target = next(row for row in incidents if row["status"] == "open")
+
+        status, invalid_action = request(
+            self.base,
+            f"/api/incidents/{target['id']}/actions",
+            "POST",
+            {"action_type": "not-a-supported-action"},
+            token=token,
+        )
+        self.assertEqual(status, 422, invalid_action)
+        status, invalid_action_id = request(
+            self.base,
+            f"/api/incidents/{target['id']}/actions/-1/verify",
+            "POST",
+            {},
+            token=token,
+        )
+        self.assertEqual(status, 422, invalid_action_id)
+
 
 if __name__ == "__main__":  # pragma: no cover
     unittest.main()
