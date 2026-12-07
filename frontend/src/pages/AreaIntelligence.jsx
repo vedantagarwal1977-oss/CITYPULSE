@@ -27,7 +27,7 @@ import {
   LiveDot,
   PageHeader,
   Progress,
-  ScoreRing,
+  RiskScoreScale,
   SectionTitle,
   SkeletonRows,
   SourceChip,
@@ -292,19 +292,18 @@ export default function AreaIntelligence() {
 
             {/* Risk + drivers */}
             <div className="grid gap-4 lg:grid-cols-3">
-              <Card className="flex flex-col items-center justify-center p-5">
-                <ScoreRing
+              <Card className="p-5">
+                <RiskScoreScale
                   value={risk.score}
+                  band={risk.band || risk.priority_level}
                   label="Area risk"
-                  tone={BAND_TONE(risk.band)}
-                  sublabel={`${risk.confidence}% confidence · ${risk.priority_level} priority`}
+                  detail={`${risk.confidence}% confidence · ${risk.priority_level} priority`}
                 />
-                <div className="mt-4 w-full space-y-1.5">
+                <div className="mt-4 w-full space-y-2 border-t border-slate-100 pt-3">
                   <div className="flex justify-between text-xs">
                     <span className="text-[var(--color-text-secondary)]">Live evidence score</span>
                     <span className="font-bold text-[var(--color-ink)]">{formatNumber(risk.evidence_score, 1)}</span>
                   </div>
-                  <Progress value={risk.score} tone={BAND_TONE(risk.band)} />
                   <div className="flex justify-between text-[11px] text-[var(--color-text-muted)]">
                     <span>30-day failure probability</span>
                     <span className="font-semibold">{risk.failure_probability_30d}</span>

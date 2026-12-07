@@ -6,7 +6,7 @@ pothole produce one incident with many reports, one severity, one owning departm
 
 deadline — not forty duplicate complaints nobody can action.
 
-FastAPI + SQLite + React, with **no paid services and no API keys**: maps and place lookup come from
+FastAPI + SQLite/PostgreSQL + React, with **no paid services and no API keys**: maps and place lookup come from
 
 OpenStreetMap, weather from Open-Meteo, and every risk number is computed from data you can inspect.
 
@@ -102,6 +102,9 @@ are verified.
 
 ## Demo login
 
+These seeded accounts are for local development only. Production startup never
+creates demo accounts or demo incident records.
+
 | Role | Credentials |
 
 | --- | --- |
@@ -110,9 +113,7 @@ are verified.
 
 | Authority | `authority@citypulse.local` / `password123` |
 
-The sign-in screen also offers one-click demo buttons. Those are **disabled when `APP_ENV=production`**,
-
-so a public deployment never hands out a token to anyone who presses a button.
+The sign-in screen also offers one-click demo buttons. Those are **disabled when `APP_ENV=production`**.
 
 ---
 
@@ -138,13 +139,12 @@ Open <http://localhost:8000>. The app answers on `/`, the API docs are at `/docs
 
 is `/health`.
 
-`docker-compose.yml` refuses to start without `JWT_SECRET_KEY`, so the default development secret can
+Compose and application startup both reject a missing JWT secret. Production startup also rejects the
+development secret, short secrets, and known placeholders. Demo seeding is disabled in production.
 
-never reach a public deployment.
-
-All mutable state lives on the `citypulse-data` volume (`/data`: SQLite database, uploads, HTTP cache),
-
-so `docker compose down` followed by `up` keeps your data. To wipe it, `docker compose down -v`.
+PostgreSQL state lives on `citypulse-postgres`; uploads and HTTP cache live on `citypulse-data`.
+Use `docker compose down` followed by `up` to keep both volumes. To wipe all application state,
+use `docker compose down -v`.
 
 ### Docker without Compose
 
@@ -188,11 +188,11 @@ static build somewhere else, and set `CORS_ORIGINS` to that origin.
 
 | --- | --- |
 
-| `JWT_SECRET_KEY` | **Required.** Tokens signed with the default secret can be forged. |
+| `JWT_SECRET_KEY` | **Required.** Generate a random secret of at least 32 characters; production refuses defaults and placeholders. |
 
-| `APP_ENV=production` | Disables the demo sign-in buttons and logs a loud warning if the secret is still the default. |
+| `APP_ENV=production` | Disables demo sign-in and seeding; startup fails if the JWT secret is unsafe. |
 
-| `DATABASE_URL` | Defaults to a SQLite file on the data volume. Any SQLAlchemy URL works. |
+| `DATABASE_URL` | PostgreSQL is the Docker Compose default. SQLite remains available for local/pilot deployments. |
 
 | `ENABLE_LIVE_DATA` | OpenStreetMap/Open-Meteo lookups. Turn off for a fully offline instance — the app degrades to cached values and labels them as such. |
 
@@ -201,8 +201,24 @@ static build somewhere else, and set `CORS_ORIGINS` to that origin.
 | `CLUSTER_RADIUS_METERS` | Defaults to 180. The UI reads it from the API, so changing it here changes what users are told. |
 
 Respect the OpenStreetMap tile usage policy — do not use the public tile servers for high-volume
-
 production traffic.
+
+### Database migrations
+
+CityPulse now uses Alembic for schema migrations. Existing SQLite/PostgreSQL databases are detected
+during startup and stamped at the current baseline; later schema changes are applied with
+`alembic upgrade head`.
+
+```bash
+# Preview SQL
+alembic upgrade head --sql
+
+# Apply migrations locally or during an explicit deploy step
+alembic upgrade head
+
+# Create a new migration after changing SQLAlchemy models
+alembic revision --autogenerate -m "describe the schema change"
+```
 
 ---
 
@@ -301,14 +317,6 @@ scripts/smoke_test.py  black-box verification of a running deployment
 ---
 
 ## Known limitations
-
-- **SQLite by default.** Fine for a city pilot and the volume this prototype handles; move to PostgreSQL
-
-  via `DATABASE_URL` before real municipal load.
-
-- **No schema migration tool.** Startup applies additive migrations; destructive changes need a real tool
-
-  such as Alembic.
 
 - **Place lookup is rate-limited by OpenStreetMap.** Heavy traffic needs your own Nominatim instance or a
 

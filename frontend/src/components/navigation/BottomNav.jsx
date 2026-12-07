@@ -4,7 +4,7 @@ import { MOBILE_TABS } from "./links";
 
 export default function BottomNav() {
   return (
-    <nav className="fixed inset-x-0 bottom-0 z-40 border-t border-[var(--color-border)] bg-white/95 backdrop-blur-md lg:hidden">
+    <nav className="fixed inset-x-0 bottom-0 z-40 border-t border-[var(--color-border)] bg-white/96 backdrop-blur-md lg:hidden">
       <div className="mx-auto flex max-w-md items-stretch justify-between px-2 py-1.5">
         {MOBILE_TABS.map((tab) => (
           <NavLink

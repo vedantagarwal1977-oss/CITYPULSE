@@ -5,6 +5,8 @@ import { apiPost, endpoints } from "../../lib/api";
 import {
   SLA_LABEL,
   SLA_TONE,
+  SEVERITY_LABEL,
+  SEVERITY_TONE,
   TRUST_TONE,
   formatHours,
   formatRelativeTime,
@@ -13,7 +15,7 @@ import {
 import { useSession } from "../../lib/session";
 import { useToast } from "../../lib/toast";
 import EvidenceImage from "../EvidenceImage";
-import { Badge, Button, Card, Progress, cx } from "../ui";
+import { Badge, Button, Card, RiskScoreScale, cx } from "../ui";
 
 export default function IncidentCard({ incident, onActionComplete, compact = false }) {
   const { user } = useSession();
@@ -105,21 +107,19 @@ export default function IncidentCard({ incident, onActionComplete, compact = fal
           </div>
 
           <div className="mt-2.5">
-            <Progress
+            <RiskScoreScale
               value={current.severity}
-              tone={current.severity >= 80 ? "critical" : current.severity >= 65 ? "high" : current.severity >= 45 ? "medium" : "low"}
-              height="h-1.5"
+              band={SEVERITY_LABEL(current.severity)}
+              colorTone={SEVERITY_TONE(current.severity)}
+              label="Incident severity"
+              compact
+              detail={`${current.priority_level} priority · respond within ${current.action_sla_hours}h`}
             />
-            <div className="mt-1 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--color-text-muted)]">
-              <span>
-                {current.priority_level} priority · respond within {current.action_sla_hours}h
-              </span>
-              {current.report_count > 1 && (
-                <span className="font-semibold text-[var(--color-cobalt)]">
-                  {current.report_count} reports merged into 1 incident
-                </span>
-              )}
-            </div>
+            {current.report_count > 1 && (
+              <p className="mt-1 text-[11px] font-semibold text-[var(--color-cobalt)]">
+                {current.report_count} reports merged into 1 incident
+              </p>
+            )}
           </div>
         </div>
       </div>

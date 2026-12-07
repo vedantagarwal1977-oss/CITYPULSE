@@ -158,6 +158,15 @@ SEED_RESOLVED = [
     },
 ]
 
+DEMO_ACCOUNT_EMAILS = frozenset(
+    {
+        "citizen@citypulse.local",
+        "authority@citypulse.local",
+        *(row["email"] for row in SEED_REPORTS),
+        *(row["email"] for row in SEED_RESOLVED),
+    }
+)
+
 
 def ensure_user(
     db: Session,
@@ -168,6 +177,9 @@ def ensure_user(
     role: str = "citizen",
     ward: str | None = None,
 ) -> User:
+    if config.IS_PRODUCTION:
+        raise RuntimeError("Demo accounts cannot be created in production.")
+
     user = db.query(User).filter(User.email == email).first()
     if user:
         return user
@@ -188,6 +200,18 @@ def ensure_user(
 
 def seed_if_empty(db: Session) -> dict:
     """Populate a brand new database. Idempotent: safe to call on every boot."""
+    if config.IS_PRODUCTION:
+        existing_demo_account = (
+            db.query(User.id)
+            .filter(User.email.in_(DEMO_ACCOUNT_EMAILS))
+            .first()
+        )
+        if existing_demo_account is not None:
+            raise RuntimeError(
+                "Production database contains CityPulse demo-seed accounts. "
+                "Remove or replace the demo dataset before starting the service."
+            )
+        return {"seeded": False, "reason": "demo seeding is disabled in production"}
     if not config.SEED_DEMO_DATA:
         return {"seeded": False, "reason": "SEED_DEMO_DATA disabled"}
     if db.query(User).count() > 0:
@@ -275,7 +299,6 @@ def seed_if_empty(db: Session) -> dict:
         "seeded": True,
         "users": db.query(User).count(),
         "incidents": db.query(CivicIncident).count(),
-        "password": config.DEMO_PASSWORD,
     }
 
 

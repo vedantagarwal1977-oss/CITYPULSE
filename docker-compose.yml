@@ -1,4 +1,20 @@
 services:
+  db:
+    image: postgres:16-alpine
+    container_name: citypulse-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-citypulse}
+      POSTGRES_USER: ${POSTGRES_USER:-citypulse}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env (see .env.example)}
+    volumes:
+      - citypulse-postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
   citypulse:
     build:
       context: .
@@ -9,12 +25,12 @@ services:
     ports:
       - "${CITYPULSE_PORT:-8000}:8000"
     environment:
-      # production mode disables the one-click demo sign-in and enforces a real secret.
+      # Production startup rejects missing, weak, or placeholder JWT secrets.
       APP_ENV: ${APP_ENV:-production}
       JWT_SECRET_KEY: ${JWT_SECRET_KEY:?set JWT_SECRET_KEY in .env (see .env.example)}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
 
-      DATABASE_URL: ${DATABASE_URL:-sqlite:////data/citypulse.db}
+      DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg://citypulse:${POSTGRES_PASSWORD}@db:5432/citypulse}
       UPLOAD_DIR: /data/uploads
       CITYPULSE_CACHE_DIR: /data/cache
 
@@ -35,10 +51,13 @@ services:
       CLUSTER_RADIUS_METERS: ${CLUSTER_RADIUS_METERS:-180}
       ACCESS_TOKEN_EXPIRE_MINUTES: ${ACCESS_TOKEN_EXPIRE_MINUTES:-10080}
       DEMO_PASSWORD: ${DEMO_PASSWORD:-password123}
-      SEED_DEMO_DATA: ${SEED_DEMO_DATA:-true}
+      SEED_DEMO_DATA: ${SEED_DEMO_DATA:-false}
     volumes:
-      # Everything mutable lives on one volume: database, uploads and HTTP cache.
+      # Uploads and HTTP cache live on one volume. Database state is in PostgreSQL.
       - citypulse-data:/data
+    depends_on:
+      db:
+        condition: service_healthy
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/health"]
       interval: 30s
@@ -48,3 +67,4 @@ services:
 
 volumes:
   citypulse-data:
+  citypulse-postgres:

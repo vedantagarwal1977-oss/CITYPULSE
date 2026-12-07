@@ -31,6 +31,7 @@ from .models import CivicAction, CivicIncident, CreditTransaction, IncidentRepor
 from .services.errors import CityPulseError
 from .services.intelligence import escalation_sweep
 from .services.migrations import apply_additive_migrations
+from .services.migrations import prepare_alembic
 from .services.seed import seed_if_empty
 from .services.storage import UPLOAD_DIR
 
@@ -56,22 +57,28 @@ async def _sla_sweeper() -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    config.validate_production_config()
     adopt_legacy_database()
     Base.metadata.create_all(bind=engine)
     applied = apply_additive_migrations()
     if applied:
         logger.info("Applied %s schema migration(s)", len(applied))
+    prepare_alembic()
 
     with SessionLocal() as db:
         result = seed_if_empty(db)
         if result.get("seeded"):
-            logger.info("Seeded demo data: %s", result)
+            logger.info(
+                "Seeded demo data: users=%s incidents=%s",
+                result.get("users"),
+                result.get("incidents"),
+            )
+        elif result.get("reason"):
+            logger.info("Demo data seeding skipped: %s", result["reason"])
         escalation_sweep(db)
 
     UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     logger.info("CityPulse %s starting with %s", config.APP_VERSION, config.describe())
-    if config.USING_DEV_SECRET and config.IS_PRODUCTION:
-        logger.warning("Running in production with the default JWT secret. Set JWT_SECRET_KEY.")
 
     sweep_task = None
     if config.ENABLE_SCHEDULER:

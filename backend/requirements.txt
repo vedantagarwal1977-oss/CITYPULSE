@@ -1,6 +1,8 @@
 fastapi
 uvicorn
 sqlalchemy
+alembic
+psycopg[binary]
 python-dotenv
 python-jose[cryptography]
 pwdlib[argon2]

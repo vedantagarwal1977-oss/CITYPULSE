@@ -9,6 +9,7 @@ import {
   ErrorState,
   PageHeader,
   Progress,
+  RiskScoreScale,
   RefreshButton,
   SectionTitle,
   SkeletonRows,
@@ -17,7 +18,7 @@ import {
   cx,
 } from "../components/ui";
 import { apiGet, apiPost, endpoints } from "../lib/api";
-import { SLA_LABEL, SLA_TONE, formatHours, formatNumber, formatRelativeTime } from "../lib/format";
+import { SLA_LABEL, SLA_TONE, SEVERITY_LABEL, SEVERITY_TONE, formatHours, formatNumber, formatRelativeTime } from "../lib/format";
 import { useApiData } from "../lib/hooks";
 import { useSession } from "../lib/session";
 import { useToast } from "../lib/toast";
@@ -260,16 +261,13 @@ export default function AuthorityDashboard() {
                         </span>
                       </td>
                       <td className="px-4 py-3">
-                        <div className="flex items-center gap-2">
-                          <span className="w-8 font-bold text-[var(--color-ink)]">{formatNumber(row.severity)}</span>
-                          <Progress
-                            value={row.severity}
-                            tone={row.severity >= 80 ? "critical" : row.severity >= 65 ? "high" : "medium"}
-                            height="h-1.5"
-                            className="w-16"
-                          />
-                        </div>
-                        <span className="mt-1 block text-[10px] text-[var(--color-text-muted)]">{row.priority_level}</span>
+                        <RiskScoreScale
+                          value={row.severity}
+                          band={SEVERITY_LABEL(row.severity)}
+                          colorTone={SEVERITY_TONE(row.severity)}
+                          label="Severity"
+                          compact
+                        />
                       </td>
                       <td className="px-4 py-3">
                         <span className="text-[11px] text-[var(--color-text-secondary)]">

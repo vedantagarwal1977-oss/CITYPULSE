@@ -10,7 +10,10 @@ once applied.
 from __future__ import annotations
 
 import logging
+from pathlib import Path
 
+from alembic import command
+from alembic.config import Config
 from sqlalchemy import inspect, text
 
 from ..database import engine
@@ -72,3 +75,34 @@ def apply_additive_migrations() -> list[str]:
             except Exception as exc:  # pragma: no cover - dialect dependent
                 logger.warning("Migration failed (%s): %s", statement, exc)
     return applied
+
+
+def prepare_alembic() -> None:
+    """Initialize Alembic for a legacy/existing schema, then apply revisions.
+
+    Databases created by older CityPulse releases do not have an alembic
+    version table. Stamp those existing schemas at the baseline revision instead
+    of recreating them. Fresh databases can be upgraded normally through
+    Alembic after Base.metadata.create_all().
+    """
+    project_root = Path(__file__).resolve().parents[3]
+    alembic_ini = project_root / "alembic.ini"
+    if not alembic_ini.exists():
+        logger.warning("Alembic configuration not found at %s", alembic_ini)
+        return
+
+    config = Config(str(alembic_ini))
+    config.set_main_option(
+        "script_location",
+        str(project_root / "backend" / "alembic"),
+    )
+
+    inspector = inspect(engine)
+    tables = set(inspector.get_table_names())
+    if "alembic_version" not in tables:
+        if tables:
+            command.stamp(config, "head")
+        else:
+            command.upgrade(config, "head")
+    else:
+        command.upgrade(config, "head")

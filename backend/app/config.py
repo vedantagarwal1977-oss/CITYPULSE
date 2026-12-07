@@ -57,10 +57,51 @@ IS_PRODUCTION = ENVIRONMENT in {"production", "prod"}
 LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO").upper()
 
 DEV_JWT_SECRET = "citypulse-local-dev-secret-change-me"
-JWT_SECRET_KEY = os.getenv("JWT_SECRET_KEY") or DEV_JWT_SECRET
+JWT_SECRET_KEY = (os.getenv("JWT_SECRET_KEY") or "").strip() or DEV_JWT_SECRET
 JWT_ALGORITHM = "HS256"
 ACCESS_TOKEN_EXPIRE_MINUTES = int(_number("ACCESS_TOKEN_EXPIRE_MINUTES", 60 * 24 * 7))
 USING_DEV_SECRET = JWT_SECRET_KEY == DEV_JWT_SECRET
+MIN_PRODUCTION_JWT_SECRET_LENGTH = 32
+PLACEHOLDER_JWT_SECRETS = {
+    "change-me",
+    "changeme",
+    "default",
+    "example",
+    "example-secret",
+    "jwt-secret",
+    "jwt_secret",
+    "password",
+    "placeholder",
+    "replace-me",
+    "replace-with-a-long-random-secret",
+    "secret",
+    "test-secret",
+    "your-secret-key",
+}
+
+
+def validate_production_config() -> None:
+    """Reject missing, development, or placeholder JWT secrets in production."""
+    if not IS_PRODUCTION:
+        return
+
+    secret = JWT_SECRET_KEY.strip()
+    normalized = secret.lower()
+    is_placeholder = (
+        normalized in PLACEHOLDER_JWT_SECRETS
+        or normalized.startswith(("replace-", "your-"))
+        or normalized.endswith("-not-for-production")
+    )
+    if (
+        not secret
+        or DEV_JWT_SECRET.lower() in normalized
+        or len(secret) < MIN_PRODUCTION_JWT_SECRET_LENGTH
+        or is_placeholder
+    ):
+        raise RuntimeError(
+            "JWT_SECRET_KEY must be at least 32 characters and must not be a "
+            "development default or placeholder when APP_ENV=production."
+        )
 
 
 def new_jwt_secret() -> str:
@@ -92,6 +133,9 @@ else:
 
 IS_SQLITE = DATABASE_URL.startswith("sqlite")
 SQL_ECHO = _flag("SQL_ECHO", False)
+DB_POOL_SIZE = int(_number("DB_POOL_SIZE", 5))
+DB_MAX_OVERFLOW = int(_number("DB_MAX_OVERFLOW", 10))
+DB_POOL_RECYCLE_SECONDS = int(_number("DB_POOL_RECYCLE_SECONDS", 1800))
 
 
 # --------------------------------------------------------------------------
@@ -169,7 +213,7 @@ SERVE_FRONTEND = _flag("SERVE_FRONTEND", True)
 # Demo accounts (created only when the database is empty)
 # --------------------------------------------------------------------------
 DEMO_PASSWORD = os.getenv("DEMO_PASSWORD", "password123")
-SEED_DEMO_DATA = _flag("SEED_DEMO_DATA", True)
+SEED_DEMO_DATA = _flag("SEED_DEMO_DATA", not IS_PRODUCTION)
 
 
 def describe() -> dict:

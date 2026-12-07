@@ -32,6 +32,7 @@ import {
   Modal,
   PageHeader,
   Progress,
+  ScoreTrack,
   Select,
   SkeletonRows,
   Textarea,
@@ -382,7 +383,9 @@ export default function IncidentDetail() {
           <Card>
             <CardHeader icon={ShieldCheck} title="Trust audit" subtitle={`${trust.trust_score ?? "—"}/100 · ${trust.trust_status || "unknown"}`} />
             <div className="p-5">
-              <Progress
+              <ScoreTrack
+                label="Trust score"
+                status={`${formatNumber(trust.trust_score)}/100 · ${trust.trust_status || "unknown"}`}
                 value={trust.trust_score || 0}
                 tone={(trust.trust_score || 0) >= 70 ? "low" : (trust.trust_score || 0) <= 35 ? "critical" : "medium"}
               />

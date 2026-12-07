@@ -9,7 +9,7 @@ import {
   ErrorState,
   LiveDot,
   PageHeader,
-  Progress,
+  RiskScoreScale,
   RefreshButton,
   SectionTitle,
   SkeletonRows,
@@ -18,7 +18,7 @@ import {
   cx,
 } from "../components/ui";
 import { apiGet, endpoints } from "../lib/api";
-import { BAND_TONE, formatNumber, formatPercent } from "../lib/format";
+import { formatNumber, formatPercent } from "../lib/format";
 import { useApiData } from "../lib/hooks";
 
 export default function Forecasts() {
@@ -88,7 +88,6 @@ export default function Forecasts() {
                     <div>
                       <div className="flex flex-wrap items-center gap-2">
                         <h3 className="text-sm font-bold text-[var(--color-ink)]">{row.zone}</h3>
-                        <Badge tone={BAND_TONE(row.band)}>{row.band}</Badge>
                         <Badge tone={row.trend === "INCREASING" ? "critical" : row.trend === "WATCH" ? "medium" : "low"}>
                           {row.trend.toLowerCase()}
                         </Badge>
@@ -97,15 +96,15 @@ export default function Forecasts() {
                         {row.categories?.join(" · ") || "Unclassified"} · {row.reports} report(s) · {row.open_incidents} open
                       </p>
                     </div>
-                    <div className="text-right">
-                      <span className="text-2xl font-black text-[var(--color-ink)]">{formatNumber(row.risk_score, 1)}</span>
-                      <span className="block text-[10px] font-bold uppercase tracking-wider text-[var(--color-text-muted)]">
-                        risk score
-                      </span>
-                    </div>
                   </div>
 
-                  <Progress className="mt-3" value={row.risk_score} tone={BAND_TONE(row.band)} />
+                  <RiskScoreScale
+                    className="mt-3"
+                    value={row.risk_score}
+                    band={row.band}
+                    label="30-day risk score"
+                    compact
+                  />
 
                   <p className="mt-3 text-xs leading-relaxed text-[var(--color-text-primary)]">{row.forecast_30d}</p>
 

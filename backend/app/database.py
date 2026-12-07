@@ -17,12 +17,19 @@ if config.IS_SQLITE:
     # use of the connection handed to a single request.
     connect_args = {"check_same_thread": False}
 
-engine = create_engine(
-    config.DATABASE_URL,
-    pool_pre_ping=not config.IS_SQLITE,
-    connect_args=connect_args,
-    echo=config.SQL_ECHO,
-)
+engine_options = {
+    "pool_pre_ping": True,
+    "connect_args": connect_args,
+    "echo": config.SQL_ECHO,
+}
+if not config.IS_SQLITE:
+    engine_options.update(
+        pool_size=config.DB_POOL_SIZE,
+        max_overflow=config.DB_MAX_OVERFLOW,
+        pool_recycle=config.DB_POOL_RECYCLE_SECONDS,
+    )
+
+engine = create_engine(config.DATABASE_URL, **engine_options)
 
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 Base = declarative_base()

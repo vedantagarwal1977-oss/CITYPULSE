@@ -6,19 +6,20 @@ import {
   Button,
   Card,
   CardHeader,
+  CityHealthIndex,
   ErrorState,
   LiveDot,
   PageHeader,
   Progress,
+  RiskScoreScale,
   RefreshButton,
-  ScoreRing,
   SectionTitle,
   SkeletonCards,
   Stat,
   cx,
 } from "../components/ui";
 import { apiGet, endpoints } from "../lib/api";
-import { BAND_TONE, formatHours, formatNumber, formatPercent, categoryColor } from "../lib/format";
+import { BAND_TONE, SEVERITY_LABEL, SEVERITY_TONE, formatHours, formatNumber, formatPercent, categoryColor } from "../lib/format";
 import { useApiData } from "../lib/hooks";
 
 export default function CityHealth() {
@@ -56,22 +57,15 @@ export default function CityHealth() {
       ) : (
         <>
           <div className="grid gap-4 lg:grid-cols-[auto_1fr]">
-            <Card className="flex flex-col items-center justify-center px-6 py-6">
-              <ScoreRing
+            <Card className="px-5 py-5">
+              <CityHealthIndex
                 value={data.score}
-                size={140}
-                label="Civic health"
-                tone={data.score >= 70 ? "low" : data.score >= 50 ? "medium" : "critical"}
+                resolvedLabel={`${formatPercent(data.resolved_rate)} resolved`}
+                supportingText={scorecard.data?.headline || "Computed from the live incident ledger."}
               />
-              <div className="mt-4 flex flex-wrap justify-center gap-1.5">
-                <Badge tone={data.score >= 70 ? "low" : data.score >= 50 ? "medium" : "critical"}>
-                  {data.score >= 70 ? "healthy" : data.score >= 50 ? "strained" : "unhealthy"}
-                </Badge>
-                <LiveDot label="Live" />
+              <div className="mt-4 border-t border-slate-100 pt-3">
+                <LiveDot label="Live data" />
               </div>
-              <p className="mt-3 max-w-[16rem] text-center text-[11px] leading-relaxed text-[var(--color-text-secondary)]">
-                {scorecard.data?.headline || "Deadline compliance is sampled from the live incident ledger."}
-              </p>
             </Card>
 
             <div className="grid gap-3 sm:grid-cols-2">
@@ -173,15 +167,13 @@ export default function CityHealth() {
                           {row.breached}
                         </td>
                         <td className="px-4 py-2.5">
-                          <div className="flex items-center gap-2">
-                            <Progress
-                              value={row.avg_severity}
-                              tone={row.avg_severity >= 80 ? "critical" : row.avg_severity >= 65 ? "high" : "medium"}
-                              height="h-1.5"
-                              className="w-20"
-                            />
-                            {formatNumber(row.avg_severity)}
-                          </div>
+                          <RiskScoreScale
+                            value={row.avg_severity}
+                            band={SEVERITY_LABEL(row.avg_severity)}
+                            colorTone={SEVERITY_TONE(row.avg_severity)}
+                            label="Avg severity"
+                            compact
+                          />
                         </td>
                       </tr>
                     ))}

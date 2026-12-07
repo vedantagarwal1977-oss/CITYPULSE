@@ -14,44 +14,44 @@ import {
 } from "lucide-react";
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import CitySkyline from "../components/CitySkyline";
+import IncidentMap from "../components/IncidentMap";
 import IncidentCard from "../components/incident/IncidentCard";
 import {
   Badge,
   Button,
   Card,
   CardHeader,
+  CityHealthIndex,
   EmptyState,
   ErrorState,
   LiveDot,
   PageHeader,
   Progress,
   RefreshButton,
-  ScoreRing,
   SkeletonCards,
   SkeletonRows,
   Stat,
   Tabs,
 } from "../components/ui";
 import { apiGet, endpoints } from "../lib/api";
-import { formatNumber, formatPercent } from "../lib/format";
+import { formatDateTime, formatNumber, formatPercent, formatRelativeTime, titleCase } from "../lib/format";
 import { useApiData } from "../lib/hooks";
 import { useSession } from "../lib/session";
 
 export default function Home() {
   const { user, meta } = useSession();
   const [filter, setFilter] = useState("open");
+  const [lastRefresh, setLastRefresh] = useState(() => new Date());
 
   const incidents = useApiData(() => apiGet(endpoints.incidents({ limit: 200 })), []);
   const health = useApiData(() => apiGet(endpoints.cityHealth()), []);
-  const areas = useApiData(() => apiGet(endpoints.areaSummary()), []);
   const monsoon = useApiData(() => apiGet(endpoints.monsoon()), []);
 
   const reloadAll = () => {
     incidents.reload();
     health.reload();
-    areas.reload();
     monsoon.reload();
+    setLastRefresh(new Date());
   };
 
   const filtered = useMemo(() => {
@@ -65,6 +65,17 @@ export default function Home() {
   const loadingCore = incidents.loading && !incidents.data;
   const healthData = health.data;
   const sla = healthData?.sla;
+  const recentIncidents = useMemo(
+    () =>
+      [...(incidents.data || [])]
+        .sort((a, b) => {
+          const left = new Date(a.first_report_at || 0).getTime();
+          const right = new Date(b.first_report_at || 0).getTime();
+          return right - left;
+        })
+        .slice(0, 5),
+    [incidents.data],
+  );
 
   return (
     <>
@@ -73,11 +84,21 @@ export default function Home() {
         title={user ? `Namaste, ${user.name.split(" ")[0]}` : "Civic intelligence for Delhi"}
         description={
           meta?.live_data_enabled
-            ? "Clustered incidents, live weather and municipal deadlines — every number on this page comes from the incident ledger or an open data source."
-            : "Live external lookups are switched off in this environment, so area and weather signals fall back to bundled reference data."
+            ? "Current incident load, deadline performance and live city conditions."
+            : "The live data layer is offline. Incident and deadline information remains available."
         }
         actions={
           <>
+            <div className="flex items-end text-right">
+              <div>
+                <div className="flex items-center justify-end gap-1.5">
+                  <LiveDot label={meta?.live_data_enabled ? "Live data" : "Offline data"} />
+                </div>
+                <p className="mt-1 text-[11px] text-[var(--color-text-muted)]">
+                  {lastRefresh ? `Refreshed ${formatDateTime(lastRefresh.toISOString())}` : "Waiting for first refresh"}
+                </p>
+              </div>
+            </div>
             <RefreshButton onClick={reloadAll} loading={incidents.loading || health.loading} />
             <Link to="/report">
               <Button>
@@ -128,6 +149,86 @@ export default function Home() {
         )}
       </div>
 
+      <section className="mt-4">
+        <Card className="overflow-hidden">
+          <CardHeader
+            icon={MapPin}
+            title="Delhi incident overview"
+            subtitle={`${formatNumber((incidents.data || []).length)} clustered incidents currently in the city ledger`}
+            action={
+              <Link to="/map">
+                <Button variant="secondary" size="sm">
+                  Open full map <ArrowRight size={14} />
+                </Button>
+              </Link>
+            }
+          />
+          {incidents.error ? (
+            <ErrorState error={incidents.error} onRetry={incidents.reload} className="m-4" />
+          ) : incidents.loading && !incidents.data ? (
+            <div className="grid lg:grid-cols-[1.55fr_0.75fr]">
+              <div className="h-[390px] animate-pulse bg-slate-100" />
+              <div className="border-l border-[var(--color-border)] p-4">
+                <SkeletonRows count={5} />
+              </div>
+            </div>
+          ) : (
+            <div className="grid lg:grid-cols-[1.55fr_0.75fr]">
+              <IncidentMap
+                incidents={incidents.data || []}
+                height={390}
+                zoom={11}
+                follow
+                className="rounded-none border-0"
+              />
+              <aside className="border-t border-[var(--color-border)] lg:border-l lg:border-t-0">
+                <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3">
+                  <div>
+                    <p className="text-[12px] font-bold text-[var(--color-ink)]">Recent incidents</p>
+                    <p className="mt-0.5 text-[11px] text-[var(--color-text-muted)]">Newest first</p>
+                  </div>
+                  <Badge tone="neutral">{formatNumber(recentIncidents.length)} shown</Badge>
+                </div>
+                {recentIncidents.length ? (
+                  <div className="divide-y divide-slate-100">
+                    {recentIncidents.map((incident) => (
+                      <Link
+                        key={incident.id}
+                        to={`/incidents/${incident.id}`}
+                        className="flex items-start gap-3 px-4 py-3 transition hover:bg-slate-50"
+                      >
+                        <span
+                          className="mt-1.5 h-2 w-2 shrink-0 rounded-full"
+                          style={{ backgroundColor: incident.sla?.state === "breached" ? "#BE4848" : "#147D7A" }}
+                        />
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-[13px] font-bold text-[var(--color-ink)]">{incident.title}</p>
+                          <p className="mt-1 text-[11px] text-[var(--color-text-secondary)]">
+                            {incident.affected_area || "Delhi"} · {formatRelativeTime(incident.first_report_at)}
+                          </p>
+                          <div className="mt-1.5 flex items-center gap-2">
+                            <Badge tone={incident.sla?.state === "breached" ? "critical" : "neutral"}>
+                              {incident.sla?.state === "breached" ? "Past deadline" : titleCase(incident.status)}
+                            </Badge>
+                            <span className="text-[11px] text-[var(--color-text-muted)]">
+                              Severity {formatNumber(incident.severity)}
+                            </span>
+                          </div>
+                        </div>
+                      </Link>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="px-4 py-8 text-center text-[12px] text-[var(--color-text-secondary)]">
+                    No incident records are available yet.
+                  </p>
+                )}
+              </aside>
+            </div>
+          )}
+        </Card>
+      </section>
+
       <div className="mt-4 grid gap-4 lg:grid-cols-3">
         {/* City health summary */}
         <Card className="lg:col-span-2">
@@ -143,17 +244,16 @@ export default function Home() {
               </Link>
             }
           />
-          <div className="grid gap-4 p-5 sm:grid-cols-[auto_1fr]">
-            <div className="flex justify-center">
+          <div className="grid gap-4 p-5 sm:grid-cols-[0.8fr_1.2fr]">
+            <div className="flex items-start">
               {healthData ? (
-                <ScoreRing
+                <CityHealthIndex
                   value={healthData.score}
-                  label="City health"
-                  sublabel={`${formatPercent(healthData.resolved_rate)} resolved`}
-                  tone={healthData.score >= 70 ? "low" : healthData.score >= 50 ? "medium" : "critical"}
+                  resolvedLabel={`${formatPercent(healthData.resolved_rate)} resolved`}
+                  supportingText="Higher scores mean more resolved incidents and fewer missed deadlines."
                 />
               ) : (
-                <div className="h-[140px] w-[140px] animate-pulse rounded-full bg-slate-100" />
+                <div className="h-36 w-full animate-pulse rounded-lg bg-slate-100" />
               )}
             </div>
             <div className="space-y-3">
@@ -249,15 +349,6 @@ export default function Home() {
           </div>
         </Card>
       </div>
-
-      {/* Area skyline */}
-      <section className="mt-4">
-        {areas.loading && !areas.data ? (
-          <Card className="h-[280px] animate-pulse bg-slate-50" />
-        ) : (
-          <CitySkyline areas={areas.data?.areas || []} onSelect={() => {}} />
-        )}
-      </section>
 
       {/* Incident feed */}
       <section className="mt-6">

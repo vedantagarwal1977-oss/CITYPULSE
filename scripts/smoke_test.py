@@ -2,9 +2,10 @@
 """Black-box smoke test for a running CityPulse deployment.
 
 Drives the real HTTP API the way a browser does and asserts the behaviours the
-project promises — the seeded logins work, an arbitrary pincode resolves through
-live OpenStreetMap, reports cluster instead of duplicating, credits only pay out
-under the published rules, and authority-only endpoints reject citizens.
+project promises — production does not provision demo credentials, an arbitrary
+pincode resolves through live OpenStreetMap, reports cluster instead of
+duplicating, credits only pay out under the published rules, and authority-only
+endpoints reject citizens.
 
 Usage::
 
@@ -24,6 +25,7 @@ import argparse
 import contextlib
 import json
 import os
+import secrets
 import socket
 import subprocess
 import sys
@@ -96,13 +98,13 @@ def booted_server(port: int | None = None):
     env = {
         **os.environ,
         "APP_ENV": "production",
-        "JWT_SECRET_KEY": "smoke-test-secret-not-for-production",
+        "JWT_SECRET_KEY": secrets.token_urlsafe(48),
         "DATABASE_URL": f"sqlite:///{(workdir / 'smoke.db').as_posix()}",
         "UPLOAD_DIR": str(workdir / "uploads"),
         "CITYPULSE_CACHE_DIR": str(workdir / "cache"),
         "ENABLE_LIVE_DATA": "true",
         "ENABLE_SCHEDULER": "false",
-        "SEED_DEMO_DATA": "true",
+        "SEED_DEMO_DATA": "false",
         "SERVE_FRONTEND": "true",
     }
     log_path = workdir / "server.log"
@@ -176,15 +178,29 @@ def run_checks(base: str, args: argparse.Namespace) -> int:
         actions = (meta.get("credits") or {}).get("actions") or []
         record("Credit catalog is exposed", bool(actions), f"{len(actions)} action(s)")
 
-    section("Seeded accounts (the original 401 bug)")
-    for role, email in (("citizen", "citizen@citypulse.local"), ("authority", "authority@citypulse.local")):
-        status, payload = call(base, "/api/auth/login", "POST", {"email": email, "password": args.password})
-        ok = status == 200 and isinstance(payload, dict) and payload.get("access_token")
-        record(f"{role} can sign in with the documented password", bool(ok), f"status={status}")
-        if role == "citizen" and ok:
-            citizen_token = payload["access_token"]
-            status, profile = call(base, "/api/auth/me", token=citizen_token)
-            record("GET /api/auth/me returns the signed-in profile", status == 200, f"status={status}")
+    citizen_token = None
+    if args.expect_demo_seed:
+        section("Local demo accounts")
+        for role, email in (("citizen", "citizen@citypulse.local"), ("authority", "authority@citypulse.local")):
+            status, payload = call(base, "/api/auth/login", "POST", {"email": email, "password": args.password})
+            ok = status == 200 and isinstance(payload, dict) and payload.get("access_token")
+            record(f"Local {role} demo account can sign in", bool(ok), f"status={status}")
+            if role == "citizen" and ok:
+                citizen_token = payload["access_token"]
+                status, profile = call(base, "/api/auth/me", token=citizen_token)
+                record("GET /api/auth/me returns the signed-in profile", status == 200, f"status={status}")
+    else:
+        section("Production demo-seeding safety")
+        for role, email in (("citizen", "citizen@citypulse.local"), ("authority", "authority@citypulse.local")):
+            status, _ = call(base, "/api/auth/login", "POST", {"email": email, "password": args.password})
+            record(f"Default {role} demo credentials are not provisioned", status == 401, f"status={status}")
+        if args.boot:
+            status, incidents = call(base, "/api/incidents/")
+            record(
+                "Fresh production database has no demo incidents",
+                status == 200 and incidents == [],
+                f"status={status} count={len(incidents) if isinstance(incidents, list) else 'unknown'}",
+            )
 
     section("Registration and validation")
     status, payload = call(
@@ -211,7 +227,7 @@ def run_checks(base: str, args: argparse.Namespace) -> int:
         new_token = payload.get("access_token") if isinstance(payload, dict) else None
 
     report_token = new_token or citizen_token
-    # A fresh spot far from the seeded incidents: two reports ~40 m apart must cluster.
+    # A fresh spot: two reports ~40 m apart must cluster.
     lat, lon = 28.7041, 77.1025
     status, first = call(
         base,
@@ -434,6 +450,11 @@ def main() -> int:
     )
     parser.add_argument("--port", type=int, default=None, help="Port to use together with --boot")
     parser.add_argument("--skip-live", action="store_true", help="Skip checks that need internet access")
+    parser.add_argument(
+        "--expect-demo-seed",
+        action="store_true",
+        help="Expect local development demo accounts (never use for production)",
+    )
     parser.add_argument(
         "--password",
         default="password123",

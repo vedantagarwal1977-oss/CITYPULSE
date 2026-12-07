@@ -46,6 +46,13 @@ export default function LiveMap() {
       }),
     [rows, category, slaFilter, search],
   );
+  const visiblePoints = useMemo(
+    () => visible.filter((row) => row.latitude != null && row.longitude != null),
+    [visible],
+  );
+
+  const effectiveSelected =
+    selected && visiblePoints.some((row) => String(row.id) === String(selected)) ? selected : null;
 
   return (
     <>
@@ -62,8 +69,42 @@ export default function LiveMap() {
             <ErrorState error={incidents.error} onRetry={incidents.reload} />
           ) : incidents.loading && !rows.length ? (
             <Card className="h-[520px] animate-pulse bg-slate-50" />
+          ) : !visiblePoints.length ? (
+            <Card className="flex h-[520px] items-center justify-center p-6">
+              <EmptyState
+                icon={MapPin}
+                title="No incidents to show"
+                message={
+                  visible.length
+                    ? "The matching incidents do not include usable map coordinates."
+                    : "Clear or change the search and filters to find incidents."
+                }
+                action={
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => {
+                      setCategory("all");
+                      setSlaFilter("all");
+                      setSearch("");
+                      setSelected(null);
+                    }}
+                  >
+                    Reset filters
+                  </Button>
+                }
+              />
+            </Card>
           ) : (
-            <IncidentMap incidents={visible} height={520} zoom={11} follow />
+            <IncidentMap
+              incidents={visiblePoints}
+              height={520}
+              zoom={11}
+              follow
+              selectedId={effectiveSelected}
+              onMarkerClick={setSelected}
+              id="live-incident-map"
+            />
           )}
 
           <div className="mt-3 flex flex-wrap items-center gap-3 text-[11px] text-[var(--color-text-secondary)]">
@@ -87,7 +128,10 @@ export default function LiveMap() {
                 <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
                 <Input
                   value={search}
-                  onChange={(event) => setSearch(event.target.value)}
+                  onChange={(event) => {
+                    setSearch(event.target.value);
+                    setSelected(null);
+                  }}
                   placeholder="Title, area or pincode"
                   className="pl-9"
                 />
@@ -95,7 +139,10 @@ export default function LiveMap() {
             </Field>
             <Tabs
               value={slaFilter}
-              onChange={setSlaFilter}
+              onChange={(value) => {
+                setSlaFilter(value);
+                setSelected(null);
+              }}
               tabs={[
                 { value: "all", label: "All", count: rows.length },
                 { value: "open", label: "Open", count: rows.filter((row) => row.status !== "resolved").length },
@@ -108,7 +155,10 @@ export default function LiveMap() {
                 <button
                   key={name}
                   type="button"
-                  onClick={() => setCategory(name)}
+                  onClick={() => {
+                    setCategory(name);
+                    setSelected(null);
+                  }}
                   className={cx(
                     "rounded-full border px-2.5 py-1 text-[11px] font-semibold transition",
                     category === name
@@ -131,7 +181,17 @@ export default function LiveMap() {
                   <li key={incident.id}>
                     <button
                       type="button"
-                      onClick={() => setSelected(incident.id)}
+                      onClick={() => {
+                        setSelected(incident.id);
+                        if (window.matchMedia("(max-width: 1023px)").matches) {
+                          window.requestAnimationFrame(() => {
+                            document.getElementById("live-incident-map")?.scrollIntoView({
+                              behavior: "smooth",
+                              block: "start",
+                            });
+                          });
+                        }
+                      }}
                       className={cx(
                         "w-full rounded-xl border p-3 text-left transition",
                         selected === incident.id
@@ -183,6 +243,7 @@ export default function LiveMap() {
                       setCategory("all");
                       setSlaFilter("all");
                       setSearch("");
+                      setSelected(null);
                     }}
                   >
                     Reset filters

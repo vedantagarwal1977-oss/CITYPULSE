@@ -29,8 +29,9 @@ import {
   KeyValue,
   LiveDot,
   PageHeader,
-  Progress,
+  RiskScoreScale,
   SectionTitle,
+  ScoreTrack,
   Skeleton,
   SourceChip,
   Stat,
@@ -38,7 +39,7 @@ import {
   cx,
 } from "../components/ui";
 import { apiGet, endpoints } from "../lib/api";
-import { BAND_TONE, formatNumber, formatPercent } from "../lib/format";
+import { formatNumber, formatPercent } from "../lib/format";
 import { useApiData } from "../lib/hooks";
 import IncidentCard from "../components/incident/IncidentCard";
 
@@ -172,7 +173,9 @@ export default function Assistant() {
 
               {result.area && (
                 <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                  <Stat label="Risk score" value={formatNumber(result.risk?.score)} hint={result.risk?.band} tone={BAND_TONE(result.risk?.band)} icon={Gauge} />
+                  <Card className="flex items-center p-4">
+                    <RiskScoreScale value={result.risk?.score} band={result.risk?.band} />
+                  </Card>
                   <Stat label="Confidence" value={formatPercent(result.risk?.confidence)} hint="Data completeness" icon={Compass} />
                   <Stat label="Open incidents" value={formatNumber(result.civic?.open_incidents)} hint={`${result.civic?.reports_clustered ?? 0} reports clustered`} tone="info" icon={Activity} />
                   <Stat label="Past deadline" value={formatNumber(result.civic?.breached_incidents)} hint="SLA breached" tone={result.civic?.breached_incidents ? "critical" : "low"} icon={AlertTriangle} />
@@ -279,11 +282,12 @@ export default function Assistant() {
                 <Card>
                   <CardHeader icon={ShieldCheck} title="Trust audit" subtitle={trace.trust?.trust_status} />
                   <div className="p-5">
-                    <div className="flex items-center justify-between text-xs font-bold text-[var(--color-text-secondary)]">
-                      <span>Trust score</span>
-                      <span>{formatNumber(trace.trust?.trust_score)}/100</span>
-                    </div>
-                    <Progress className="mt-1.5" value={trace.trust?.trust_score} tone={trace.trust?.trust_score >= 70 ? "low" : "medium"} />
+                    <ScoreTrack
+                      label="Trust score"
+                      status={`${formatNumber(trace.trust?.trust_score)}/100 · ${trace.trust?.trust_status || "unknown"}`}
+                      value={trace.trust?.trust_score}
+                      tone={trace.trust?.trust_score >= 70 ? "low" : trace.trust?.trust_score <= 35 ? "critical" : "medium"}
+                    />
                     <div className="mt-3 space-y-1.5">
                       {(trace.trust_signals || []).map((signal) => (
                         <div key={signal.name || signal.signal} className="flex items-start justify-between gap-3 text-[11px]">

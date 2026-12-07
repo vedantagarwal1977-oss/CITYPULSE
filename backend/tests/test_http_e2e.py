@@ -148,6 +148,7 @@ class EndToEndTests(unittest.TestCase):
         )
         self.assertEqual(status, 200, payload)
         self.assertIn("access_token", payload)
+        self.assertNotIn("password123", json.dumps(payload))
         self.__class__.citizen_token = payload["access_token"]
 
         status, me = request(self.base, "/api/auth/me", token=payload["access_token"])

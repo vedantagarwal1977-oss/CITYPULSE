@@ -28,8 +28,8 @@ export const tone = (name) => TONES[name] || TONES.neutral;
 // Buttons
 // ---------------------------------------------------------------------------
 const BUTTON_VARIANTS = {
-  primary: "bg-[var(--color-cobalt)] text-white shadow-sm hover:bg-blue-700 focus-visible:outline-blue-700",
-  secondary: "border border-[var(--color-border)] bg-white text-[var(--color-text-primary)] hover:bg-slate-50",
+  primary: "border border-[var(--color-ink)] bg-[var(--color-ink)] text-white shadow-sm hover:border-[var(--color-cobalt)] hover:bg-[var(--color-cobalt)]",
+  secondary: "border border-[var(--color-border)] bg-white text-[var(--color-text-primary)] hover:border-slate-300 hover:bg-slate-50",
   ghost: "text-[var(--color-text-secondary)] hover:bg-slate-100 hover:text-[var(--color-text-primary)]",
   danger: "bg-red-600 text-white shadow-sm hover:bg-red-700",
   teal: "bg-[var(--color-teal)] text-white shadow-sm hover:bg-teal-800",
@@ -85,7 +85,7 @@ export function Card({ children, className = "", as: Tag = "div", ...rest }) {
   return (
     <Tag
       className={cx(
-        "rounded-2xl border border-[var(--color-border)] bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04)]",
+        "rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] shadow-[0_2px_8px_rgba(16,42,67,0.035)]",
         className,
       )}
       {...rest}
@@ -100,7 +100,7 @@ export function CardHeader({ title, subtitle, icon: Icon, action, className = ""
     <div className={cx("flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 px-5 py-4", className)}>
       <div className="flex items-start gap-3">
         {Icon && (
-          <span className="mt-0.5 flex h-8 w-8 items-center justify-center rounded-lg bg-slate-100 text-[var(--color-cobalt)]">
+          <span className="mt-0.5 flex h-9 w-9 items-center justify-center rounded-full border border-[var(--color-border)] bg-[var(--color-off-white)] text-[var(--color-cobalt)]">
             <Icon size={16} />
           </span>
         )}
@@ -118,11 +118,11 @@ export function PageHeader({ eyebrow, title, description, actions, children }) {
   return (
     <header className="mb-6">
       {eyebrow && (
-        <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-[var(--color-cobalt)]">{eyebrow}</p>
+        <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-[var(--color-teal)]">{eyebrow}</p>
       )}
       <div className="mt-1 flex flex-wrap items-start justify-between gap-3">
         <div className="max-w-3xl">
-          <h1 className="text-2xl font-bold tracking-tight text-[var(--color-ink)] sm:text-3xl">{title}</h1>
+          <h1 className="text-2xl font-bold leading-tight tracking-tight text-[var(--color-ink)] sm:text-[32px]">{title}</h1>
           {description && (
             <p className="mt-2 text-sm leading-relaxed text-[var(--color-text-secondary)]">{description}</p>
           )}
@@ -172,7 +172,8 @@ export function Badge({ children, tone: toneName = "neutral", icon: Icon, classN
 export function Stat({ label, value, hint, tone: toneName = "neutral", icon: Icon, className = "" }) {
   const styles = tone(toneName);
   return (
-    <Card className={cx("px-4 py-3.5", className)}>
+    <Card className={cx("relative overflow-hidden px-4 py-4", className)}>
+      <span className={cx("absolute right-0 top-0 h-full w-1", styles.bar)} />
       <div className="flex items-center justify-between gap-2">
         <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--color-text-muted)]">{label}</span>
         {Icon && <Icon size={15} className={styles.text} />}
@@ -195,34 +196,140 @@ export function Progress({ value, tone: toneName = "info", className = "", heigh
   );
 }
 
-export function ScoreRing({ value, size = 116, label, sublabel, tone: toneName }) {
-  const score = Math.max(0, Math.min(100, Number(value) || 0));
-  const stroke = size / 10;
-  const radius = (size - stroke) / 2;
-  const circumference = 2 * Math.PI * radius;
-  const color = tone(toneName || (score >= 80 ? "critical" : score >= 65 ? "high" : score >= 45 ? "medium" : "low")).ring;
+const SCORE_COLOR = {
+  critical: "var(--color-danger)",
+  high: "var(--color-warning)",
+  medium: "var(--color-warning)",
+  low: "var(--color-success)",
+  neutral: "var(--color-teal)",
+};
+
+function scoreColorForStatus(status) {
+  const value = String(status || "").trim().toLowerCase();
+  if (["critical", "high", "elevated", "unhealthy", "needs attention"].includes(value)) return SCORE_COLOR.critical;
+  if (["medium", "moderate", "normal", "watch", "strained"].includes(value)) return SCORE_COLOR.medium;
+  if (["low", "healthy", "stable", "improving", "routine"].includes(value)) return SCORE_COLOR.low;
+  return SCORE_COLOR.neutral;
+}
+
+function scoreValue(value) {
+  const numeric = Number(value);
+  return Number.isFinite(numeric) ? Math.max(0, Math.min(100, numeric)) : 0;
+}
+
+export function RiskScoreScale({ value, band, label = "Risk score", detail, compact = false, colorTone, className = "" }) {
+  const score = scoreValue(value);
+  const status = String(band || "Unclassified").replace(/[_-]+/g, " ");
+  const color = colorTone ? SCORE_COLOR[colorTone] || SCORE_COLOR.neutral : scoreColorForStatus(status);
+
   return (
-    <div className="flex flex-col items-center">
-      <svg width={size} height={size} className="-rotate-90" role="img" aria-label={`${label || "Score"}: ${score}`}>
-        <circle cx={size / 2} cy={size / 2} r={radius} fill="none" stroke="#EEF1F5" strokeWidth={stroke} />
-        <circle
-          cx={size / 2}
-          cy={size / 2}
-          r={radius}
-          fill="none"
-          stroke={color}
-          strokeWidth={stroke}
-          strokeLinecap="round"
-          strokeDasharray={circumference}
-          strokeDashoffset={circumference * (1 - score / 100)}
-          style={{ transition: "stroke-dashoffset 700ms ease" }}
-        />
-      </svg>
-      <div className="-mt-[calc(50%+6px)] mb-[calc(50%-22px)] text-center">
-        <p className="text-3xl font-black leading-none text-[var(--color-ink)]">{Math.round(score)}</p>
-        {label && <p className="mt-1 text-[10px] font-bold uppercase tracking-wider text-[var(--color-text-muted)]">{label}</p>}
+    <div
+      className={cx("w-full", className)}
+      role="meter"
+      aria-label={`${label}: ${Math.round(score)} out of 100, ${status}`}
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={Math.round(score)}
+      aria-valuetext={`${Math.round(score)} out of 100, ${status}`}
+    >
+      <div className="flex items-baseline justify-between gap-2">
+        <span className="text-[11px] font-semibold text-[var(--color-text-secondary)]">{label}</span>
+        <span className="flex items-baseline gap-1.5">
+          <strong className={cx("font-bold tabular-nums text-[var(--color-ink)]", compact ? "text-sm" : "text-lg")}>
+            {Math.round(score).toLocaleString("en-IN")}
+          </strong>
+          <span className="text-[10px] font-semibold uppercase tracking-wide" style={{ color }}>
+            {status}
+          </span>
+        </span>
       </div>
-      {sublabel && <p className="mt-2 text-xs text-[var(--color-text-secondary)]">{sublabel}</p>}
+      <div className="mt-1.5 h-2 overflow-hidden rounded-sm bg-slate-100">
+        <div className="h-full rounded-sm" style={{ width: `${score}%`, backgroundColor: color }} />
+      </div>
+      {detail && <p className="mt-1.5 text-[11px] leading-relaxed text-[var(--color-text-secondary)]">{detail}</p>}
+    </div>
+  );
+}
+
+export function ScoreTrack({ value, label, status, tone: toneName = "neutral", className = "" }) {
+  const score = scoreValue(value);
+  const color = SCORE_COLOR[toneName] || SCORE_COLOR.neutral;
+
+  return (
+    <div
+      className={cx("w-full", className)}
+      role="meter"
+      aria-label={`${label}: ${Math.round(score)} out of 100${status ? `, ${status}` : ""}`}
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={Math.round(score)}
+      aria-valuetext={`${Math.round(score)} out of 100${status ? `, ${status}` : ""}`}
+    >
+      {(label || status) && (
+        <div className="mb-1 flex items-center justify-between gap-2 text-[11px]">
+          {label && <span className="font-semibold text-[var(--color-text-secondary)]">{label}</span>}
+          {status && <span className="font-semibold text-[var(--color-text-primary)]">{status}</span>}
+        </div>
+      )}
+      <div className="h-1.5 overflow-hidden rounded-sm bg-slate-100">
+        <div className="h-full rounded-sm" style={{ width: `${score}%`, backgroundColor: color }} />
+      </div>
+    </div>
+  );
+}
+
+export function CityHealthIndex({ value, resolvedLabel, supportingText, className = "" }) {
+  const score = scoreValue(value);
+  const status = score >= 70 ? "Healthy" : score >= 50 ? "Strained" : "Needs attention";
+  const segments = [
+    { label: "Needs attention", range: "0–49", width: "50%", color: SCORE_COLOR.critical },
+    { label: "Strained", range: "50–69", width: "20%", color: SCORE_COLOR.medium },
+    { label: "Healthy", range: "70–100", width: "30%", color: SCORE_COLOR.low },
+  ];
+
+  return (
+    <div
+      className={cx("w-full", className)}
+      role="meter"
+      aria-label={`City health: ${Math.round(score)} out of 100, ${status}`}
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={Math.round(score)}
+      aria-valuetext={`${Math.round(score)} out of 100, ${status}`}
+    >
+      <div className="flex items-end justify-between gap-3">
+        <div>
+          <p className="text-[11px] font-bold uppercase tracking-[0.12em] text-[var(--color-text-muted)]">City health</p>
+          <p className="mt-1 flex items-baseline gap-1.5">
+            <strong className="text-3xl font-bold leading-none tabular-nums text-[var(--color-ink)]">{Math.round(score).toLocaleString("en-IN")}</strong>
+            <span className="text-xs text-[var(--color-text-muted)]">/ 100</span>
+          </p>
+        </div>
+        <Badge tone={status === "Healthy" ? "low" : status === "Strained" ? "medium" : "critical"}>{status}</Badge>
+      </div>
+      <div className="relative mt-4 flex h-2 overflow-visible rounded-sm bg-slate-100" aria-hidden="true">
+        {segments.map((segment) => (
+          <span key={segment.label} style={{ width: segment.width, backgroundColor: segment.color }} />
+        ))}
+        <span
+          className="absolute top-1/2 h-4 w-1 -translate-x-1/2 -translate-y-1/2 rounded-sm border border-white bg-[var(--color-ink)] shadow-sm"
+          style={{ left: `${score}%` }}
+        />
+      </div>
+      <div className="mt-2 grid grid-cols-3 gap-1 text-[10px] leading-tight text-[var(--color-text-muted)]">
+        {segments.map((segment) => (
+          <span key={segment.label} className="flex flex-col">
+            <strong className="font-semibold text-[var(--color-text-secondary)]">{segment.label}</strong>
+            <span>{segment.range}</span>
+          </span>
+        ))}
+      </div>
+      {(resolvedLabel || supportingText) && (
+        <p className="mt-3 text-[12px] leading-relaxed text-[var(--color-text-secondary)]">
+          {resolvedLabel && <span className="font-semibold text-[var(--color-text-primary)]">{resolvedLabel}. </span>}
+          {supportingText}
+        </p>
+      )}
     </div>
   );
 }
