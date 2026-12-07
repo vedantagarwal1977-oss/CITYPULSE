@@ -361,7 +361,7 @@ export default function Report() {
                   <Camera size={15} /> {image ? "Change photo" : "Add a photo"}
                   <input
                     type="file"
-                    accept="image/*"
+                    accept="image/jpeg,image/png,image/webp,image/heic,image/heif,image/gif"
                     className="hidden"
                     onChange={(event) => onPickFile(event.target.files?.[0] || null)}
                   />

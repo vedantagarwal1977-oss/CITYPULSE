@@ -1,11 +1,12 @@
 import L from "leaflet";
 import { MapContainer, Marker, Popup, TileLayer, Tooltip, useMap } from "react-leaflet";
 import MarkerClusterGroup from "react-leaflet-cluster";
-import { useEffect } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { Link } from "react-router-dom";
 import "leaflet/dist/leaflet.css";
 import "react-leaflet-cluster/dist/assets/MarkerCluster.css";
 import "react-leaflet-cluster/dist/assets/MarkerCluster.Default.css";
+import { getMapCoordinates } from "../lib/mapCoordinates";
 import { SLA_LABEL, categoryColor, formatNumber, formatRelativeTime, placeholderFor } from "../lib/format";
 import { Badge, cx } from "./ui";
 
@@ -14,7 +15,34 @@ const DELHI_BOUNDS = [
   [28.4041, 76.8389],
   [28.8830, 77.3482],
 ];
-const markerRefs = new Map();
+
+function MapResizeHandler() {
+  const map = useMap();
+
+  useEffect(() => {
+    let frame = 0;
+    const invalidateSize = () => {
+      window.cancelAnimationFrame(frame);
+      frame = window.requestAnimationFrame(() => {
+        map.invalidateSize({ pan: false, debounceMoveend: true });
+      });
+    };
+    const container = map.getContainer();
+    const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(invalidateSize) : null;
+
+    observer?.observe(container);
+    window.addEventListener("resize", invalidateSize);
+    invalidateSize();
+
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener("resize", invalidateSize);
+      window.cancelAnimationFrame(frame);
+    };
+  }, [map]);
+
+  return null;
+}
 
 function FitBounds({ points, follow }) {
   const map = useMap();
@@ -34,18 +62,18 @@ function FitBounds({ points, follow }) {
   return null;
 }
 
-function FocusIncident({ selectedId, points }) {
+function FocusIncident({ selectedId, points, markerRefs }) {
   const map = useMap();
   useEffect(() => {
     if (!selectedId) return;
     const point = points.find((incident) => String(incident.id) === String(selectedId));
     if (!point) return;
     map.setView([point.latitude, point.longitude], 14, { animate: true });
-    const marker = markerRefs.get(String(selectedId));
+    const marker = markerRefs.current.get(String(selectedId));
     if (marker) {
       window.setTimeout(() => marker.openPopup(), 180);
     }
-  }, [map, selectedId, points]);
+  }, [map, selectedId, points, markerRefs.current]);
   return null;
 }
 
@@ -82,18 +110,28 @@ export default function IncidentMap({
   onMarkerClick,
   id,
 }) {
-  const points = incidents.filter((incident) => incident.latitude && incident.longitude);
+  const markerRefs = useRef(new Map());
+  const points = useMemo(
+    () =>
+      incidents.flatMap((incident) => {
+        const coordinates = getMapCoordinates(incident);
+        return coordinates ? [{ ...incident, ...coordinates }] : [];
+      }),
+    [incidents],
+  );
   const mapCenter = center || (points.length === 1 ? [points[0].latitude, points[0].longitude] : DELHI_CENTER);
 
   return (
     <div id={id} className={cx("overflow-hidden rounded-2xl border border-[var(--color-border)] bg-slate-100", className)} style={{ height }}>
       <MapContainer center={mapCenter} zoom={zoom} style={{ height: "100%", width: "100%" }} scrollWheelZoom>
+        <MapResizeHandler />
         <TileLayer
           attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
-          url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+          url="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
+          maxZoom={19}
         />
         <FitBounds points={points} follow={follow} />
-        <FocusIncident selectedId={selectedId} points={points} />
+        <FocusIncident selectedId={selectedId} points={points} markerRefs={markerRefs} />
         <MarkerClusterGroup
           chunkedLoading
           maxClusterRadius={48}
@@ -110,8 +148,8 @@ export default function IncidentMap({
                 position={[incident.latitude, incident.longitude]}
                 icon={incidentIcon(incident)}
                 ref={(marker) => {
-                  if (marker) markerRefs.set(String(incident.id), marker);
-                  else markerRefs.delete(String(incident.id));
+                  if (marker) markerRefs.current.set(String(incident.id), marker);
+                  else markerRefs.current.delete(String(incident.id));
                 }}
                 eventHandlers={{
                   click: () => onMarkerClick?.(incident.id),

@@ -141,6 +141,9 @@ Open <http://localhost:8000>. The app answers on `/`, the API docs are at `/docs
 
 is `/health`.
 
+The Compose port is bound to host loopback only. Put a TLS-terminating reverse proxy in front of it for
+remote access; do not expose the HTTP port directly to the internet.
+
 Compose and application startup both reject a missing JWT secret. Production startup also rejects the
 development secret, short secrets, and known placeholders. Demo seeding is disabled in production.
 
@@ -154,7 +157,7 @@ use `docker compose down -v`.
 
 docker build -t citypulse:latest .
 
-docker run -d --name citypulse -p 8000:8000 \
+docker run -d --name citypulse -p 127.0.0.1:8000:8000 \
 
   -e JWT_SECRET_KEY="$(python -c 'import secrets;print(secrets.token_urlsafe(48))')" \
 
@@ -181,6 +184,23 @@ APP_ENV=production JWT_SECRET_KEY=... \
 `SERVE_FRONTEND=true` (the default) makes the API serve `frontend/dist`. Set it to `false` if you host the
 
 static build somewhere else, and set `CORS_ORIGINS` to that origin.
+
+On a plain VM, place a TLS-terminating reverse proxy in front of Uvicorn. Render terminates TLS for its
+web services and supplies the `PORT` used by the container.
+
+### Existing Render Web Service
+
+The repository does not include a Render Blueprint, so keep the existing service connected to this
+repository and deploy it with the Docker runtime using the root `Dockerfile`. The container binds to
+Render's `PORT` (default `10000`) and serves the frontend and API on the same origin; set the health
+check path to `/health`. Render terminates public TLS, so do not use the loopback-only Compose port
+mapping for the Render service.
+
+Set `APP_ENV=production` and a randomly generated `JWT_SECRET_KEY` in the Render Environment tab.
+Attach a persistent disk if using SQLite or local uploads, and set `UPLOAD_DIR` and
+`CITYPULSE_CACHE_DIR` under its mount path; alternatively configure a persistent PostgreSQL
+`DATABASE_URL`. Save and deploy the environment changes, then confirm `/health` and the map/report
+flows on the deployed URL.
 
 ### Settings
 

@@ -30,7 +30,7 @@ export default function AuthorityDashboard() {
   const [busy, setBusy] = useState(null);
 
   const queue = useApiData(() => apiGet(endpoints.queue(100)), []);
-  const pending = useApiData(() => apiGet(endpoints.actionsPending()), []);
+  const pending = useApiData(() => apiGet(endpoints.actionsPending()), [], { skip: !user });
   const departments = useApiData(() => apiGet(endpoints.departments()), []);
   const scorecard = useApiData(() => apiGet(endpoints.scorecard()), []);
 
@@ -89,7 +89,7 @@ export default function AuthorityDashboard() {
         actions={<RefreshButton onClick={reload} loading={queue.loading} />}
       />
 
-      {!isAuthority && (
+      {user && !isAuthority && (
         <Card className="mb-4 border-amber-200 bg-amber-50/70 p-4 text-xs text-amber-900">
           You are signed in as a citizen. You can review the queue and confirm other people's claims, but only an
           authority account can officially close an incident. Demo authority: <strong>authority@citypulse.local</strong> /{" "}
@@ -127,7 +127,12 @@ export default function AuthorityDashboard() {
           title={`Claims awaiting confirmation (${(pending.data || []).length})`}
           subtitle="Confirming releases the claimant's credits. You cannot confirm your own claim."
         />
-        {pending.error ? (
+        {!user ? (
+          <EmptyState
+            title="Sign in to review citizen claims"
+            message="Pending claims are available to signed-in citizens and municipal authorities."
+          />
+        ) : pending.error ? (
           <ErrorState error={pending.error} onRetry={pending.reload} />
         ) : pending.loading && !pending.data ? (
           <SkeletonRows count={2} />

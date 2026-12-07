@@ -42,7 +42,61 @@ def request(base: str, path: str, method: str = "GET", payload: dict | None = No
             raw = response.read().decode()
             return response.status, (json.loads(raw) if raw else None)
     except urllib.error.HTTPError as exc:
-        raw = exc.read().decode()
+        try:
+            raw = exc.read().decode()
+        finally:
+            exc.close()
+        try:
+            return exc.code, json.loads(raw)
+        except json.JSONDecodeError:  # pragma: no cover
+            return exc.code, raw
+
+
+def multipart_request(
+    base: str,
+    path: str,
+    fields: dict[str, str],
+    *,
+    token: str | None = None,
+    file_field: str = "file",
+    filename: str | None = None,
+    content_type: str | None = None,
+    file_payload: bytes | None = None,
+):
+    boundary = "CityPulseE2ETestBoundary"
+    parts = []
+    for name, value in fields.items():
+        parts.append(
+            f"--{boundary}\r\n"
+            f'Content-Disposition: form-data; name="{name}"\r\n\r\n'
+            f"{value}\r\n".encode()
+        )
+    if filename is not None and content_type is not None and file_payload is not None:
+        parts.append(
+            f"--{boundary}\r\n"
+            f'Content-Disposition: form-data; name="{file_field}"; filename="{filename}"\r\n'
+            f"Content-Type: {content_type}\r\n\r\n".encode()
+        )
+        parts.append(file_payload + b"\r\n")
+    parts.append(f"--{boundary}--\r\n".encode())
+
+    req = urllib.request.Request(
+        f"{base}{path}",
+        data=b"".join(parts),
+        method="POST",
+        headers={"Content-Type": f"multipart/form-data; boundary={boundary}", "Accept": "application/json"},
+    )
+    if token:
+        req.add_header("Authorization", f"Bearer {token}")
+    try:
+        with urllib.request.urlopen(req, timeout=30) as response:
+            raw = response.read().decode()
+            return response.status, (json.loads(raw) if raw else None)
+    except urllib.error.HTTPError as exc:
+        try:
+            raw = exc.read().decode()
+        finally:
+            exc.close()
         try:
             return exc.code, json.loads(raw)
         except json.JSONDecodeError:  # pragma: no cover
@@ -62,6 +116,7 @@ class EndToEndTests(unittest.TestCase):
             **os.environ,
             "DATABASE_URL": f"sqlite:///{(TEMP_DIR / 'e2e.db').as_posix()}",
             "CITYPULSE_CACHE_DIR": str(TEMP_DIR / "cache-e2e"),
+            "UPLOAD_DIR": str(TEMP_DIR / "uploads-e2e"),
             "ENABLE_LIVE_DATA": "false",
             "ENABLE_SCHEDULER": "false",
             "SEED_DEMO_DATA": "true",
@@ -375,6 +430,87 @@ class EndToEndTests(unittest.TestCase):
             token=token,
         )
         self.assertEqual(status, 422, invalid_action_id)
+
+    def test_14_multipart_reporting_and_evidence_uploads(self):
+        status, session = request(
+            self.base,
+            "/api/auth/login",
+            "POST",
+            {"email": "citizen@citypulse.local", "password": "password123"},
+        )
+        self.assertEqual(status, 200)
+        token = session["access_token"]
+
+        status, report = multipart_request(
+            self.base,
+            "/api/posts/",
+            {
+                "description": "Broken streetlight beside the public park entrance",
+                "latitude": "28.7000",
+                "longitude": "77.1000",
+                "category": "Electricity",
+            },
+            token=token,
+            file_field="image",
+        )
+        self.assertEqual(status, 200, report)
+        self.assertTrue(report["incident"]["id"])
+
+        svg = b'<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>'
+        status, rejected_report = multipart_request(
+            self.base,
+            "/api/posts/",
+            {
+                "description": "Untrusted SVG upload should be rejected before image analysis",
+                "latitude": "28.7000",
+                "longitude": "77.1000",
+                "category": "Electricity",
+            },
+            token=token,
+            file_field="image",
+            filename="evidence.svg",
+            content_type="image/svg+xml",
+            file_payload=svg,
+        )
+        self.assertEqual(status, 422, rejected_report)
+
+        status, _ = multipart_request(
+            self.base,
+            "/api/uploads/evidence",
+            {},
+            filename="evidence.svg",
+            content_type="image/svg+xml",
+            file_payload=svg,
+        )
+        self.assertEqual(status, 401)
+
+        status, rejected = multipart_request(
+            self.base,
+            "/api/uploads/evidence",
+            {},
+            token=token,
+            filename="evidence.svg",
+            content_type="image/svg+xml",
+            file_payload=svg,
+        )
+        self.assertEqual(status, 422, rejected)
+
+        jpeg = b"\xff\xd8\xfftest-jpeg"
+        status, upload = multipart_request(
+            self.base,
+            "/api/uploads/evidence",
+            {},
+            token=token,
+            filename="evidence.jpg",
+            content_type="image/jpeg",
+            file_payload=jpeg,
+        )
+        self.assertEqual(status, 200, upload)
+        self.assertTrue(upload["url"].startswith("/uploads/"))
+
+        with urllib.request.urlopen(f"{self.base}{upload['url']}", timeout=30) as response:
+            self.assertEqual(response.headers.get_content_type(), "image/jpeg")
+            self.assertEqual(response.read(), jpeg)
 
 
 if __name__ == "__main__":  # pragma: no cover

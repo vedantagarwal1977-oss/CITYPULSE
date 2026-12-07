@@ -32,34 +32,57 @@ EXTENSION_BY_TYPE = {
     "image/webp": ".webp",
     "image/heic": ".heic",
     "image/heif": ".heif",
-    "image/svg+xml": ".svg",
     "image/gif": ".gif",
 }
 
 MAX_UPLOAD_BYTES = int(config.MAX_UPLOAD_MB * 1024 * 1024)
 
 
-def save_upload(file: UploadFile) -> str:
-    """Persist an uploaded photo and return its public URL path."""
+def _matches_image_signature(content_type: str, payload: bytes) -> bool:
+    if content_type in {"image/jpeg", "image/jpg"}:
+        return payload.startswith(b"\xff\xd8\xff")
+    if content_type == "image/png":
+        return payload.startswith(b"\x89PNG\r\n\x1a\n")
+    if content_type == "image/webp":
+        return len(payload) >= 12 and payload[:4] == b"RIFF" and payload[8:12] == b"WEBP"
+    if content_type == "image/gif":
+        return payload.startswith((b"GIF87a", b"GIF89a"))
+    if content_type in {"image/heic", "image/heif"}:
+        if len(payload) < 12 or payload[4:8] != b"ftyp":
+            return False
+        brands = {payload[8:12]}
+        brands.update(payload[index : index + 4] for index in range(16, min(len(payload), 64), 4))
+        return bool(brands & {b"heic", b"heix", b"hevc", b"hevx", b"mif1", b"msf1"})
+    return False
+
+
+def read_validated_upload(file: UploadFile) -> tuple[str, bytes]:
+    """Read a supported raster upload with a strict size and signature check."""
     if file is None or not file.filename:
         raise ValidationError("No file received.")
 
     content_type = (file.content_type or "").lower().split(";")[0].strip()
-    if content_type and content_type not in EXTENSION_BY_TYPE:
+    if content_type not in EXTENSION_BY_TYPE:
         raise ValidationError(
             f"Unsupported image type '{content_type}'.",
             extra={"allowed": sorted(EXTENSION_BY_TYPE)},
         )
 
     payload = file.file.read(MAX_UPLOAD_BYTES + 1)
+    file.file.seek(0)
     if len(payload) > MAX_UPLOAD_BYTES:
         raise ValidationError(f"Image is larger than the {config.MAX_UPLOAD_MB:.0f} MB limit.")
     if not payload:
         raise ValidationError("The uploaded file is empty.")
+    if not _matches_image_signature(content_type, payload):
+        raise ValidationError("The uploaded file content does not match its declared image type.")
+    return content_type, payload
 
-    suffix = EXTENSION_BY_TYPE.get(
-        content_type, Path(file.filename).suffix[:8].lower() or ".bin"
-    )
+
+def save_upload(file: UploadFile) -> str:
+    """Persist an uploaded photo and return its public URL path."""
+    content_type, payload = read_validated_upload(file)
+    suffix = EXTENSION_BY_TYPE[content_type]
     name = f"{uuid4().hex}{suffix}"
     destination = UPLOAD_DIR / name
     destination.write_bytes(payload)

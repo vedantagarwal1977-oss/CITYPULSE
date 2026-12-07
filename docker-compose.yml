@@ -23,12 +23,13 @@ services:
     container_name: citypulse
     restart: unless-stopped
     ports:
-      - "${CITYPULSE_PORT:-8000}:8000"
+      - "127.0.0.1:${CITYPULSE_PORT:-8000}:8000"
     environment:
       # Production startup rejects missing, weak, or placeholder JWT secrets.
       APP_ENV: ${APP_ENV:-production}
       JWT_SECRET_KEY: ${JWT_SECRET_KEY:?set JWT_SECRET_KEY in .env (see .env.example)}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      PORT: "8000"
 
       DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg://citypulse:${POSTGRES_PASSWORD}@db:5432/citypulse}
       UPLOAD_DIR: /data/uploads

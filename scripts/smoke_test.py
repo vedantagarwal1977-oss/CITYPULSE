@@ -73,7 +73,10 @@ def call(
                 return response.status, (json.loads(raw) if raw else None)
             return response.status, raw
     except urllib.error.HTTPError as exc:
-        raw = exc.read().decode()
+        try:
+            raw = exc.read().decode()
+        finally:
+            exc.close()
         try:
             return exc.code, json.loads(raw)
         except json.JSONDecodeError:

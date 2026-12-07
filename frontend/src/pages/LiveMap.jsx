@@ -19,6 +19,7 @@ import {
 import { apiGet, endpoints } from "../lib/api";
 import { SLA_LABEL, SLA_TONE, categoryColor, formatNumber, formatRelativeTime } from "../lib/format";
 import { useApiData } from "../lib/hooks";
+import { hasValidCoordinates } from "../lib/mapCoordinates";
 
 export default function LiveMap() {
   const incidents = useApiData(() => apiGet(endpoints.incidents({ limit: 500 })), []);
@@ -47,7 +48,7 @@ export default function LiveMap() {
     [rows, category, slaFilter, search],
   );
   const visiblePoints = useMemo(
-    () => visible.filter((row) => row.latitude != null && row.longitude != null),
+    () => visible.filter(hasValidCoordinates),
     [visible],
   );
 

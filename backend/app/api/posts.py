@@ -16,7 +16,7 @@ from ..models.post import Post
 from ..models.user import User
 from ..schemas.post import PostCreate, PostResponse
 from ..services.intelligence import ingest_post, serialize_incident
-from ..services.storage import save_upload
+from ..services.storage import read_validated_upload, save_upload
 from ai.fake_detection.trust_engine import detect_ai_image
 
 router = APIRouter(prefix="/api/posts", tags=["Reports"])
@@ -52,8 +52,7 @@ def create_post(
 ):
     ai_image_detection = None
     if image is not None and image.filename:
-        original_bytes = image.file.read()
-        image.file.seek(0)
+        _, original_bytes = read_validated_upload(image)
         ai_image_detection = detect_ai_image(original_bytes, image.filename)
         image_url = save_upload(image)
     else:

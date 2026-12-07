@@ -536,7 +536,7 @@ function CivicHelpModal({ open, onClose, incident, onSubmit, busy }) {
         <Field label="Photo proof" hint={chosen?.needs_evidence ? "Required for this action type" : "Optional but speeds up confirmation"}>
           <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-[var(--color-border)] px-3.5 py-2 text-xs font-semibold transition hover:bg-slate-50">
             <Upload size={14} /> {file ? file.name : "Attach a photo"}
-            <input type="file" accept="image/*" className="hidden" onChange={(event) => setFile(event.target.files?.[0] || null)} />
+            <input type="file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif,image/gif" className="hidden" onChange={(event) => setFile(event.target.files?.[0] || null)} />
           </label>
         </Field>
 
@@ -598,7 +598,7 @@ function EvidenceModal({ open, onClose, onSubmit, busy }) {
         <Field label="Photo" required>
           <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-[var(--color-border)] px-3.5 py-2 text-xs font-semibold transition hover:bg-slate-50">
             <ImageIcon size={14} /> {file ? file.name : "Choose an image"}
-            <input type="file" accept="image/*" className="hidden" onChange={(event) => setFile(event.target.files?.[0] || null)} />
+            <input type="file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif,image/gif" className="hidden" onChange={(event) => setFile(event.target.files?.[0] || null)} />
           </label>
         </Field>
         <Field label="What does this photo show?">
